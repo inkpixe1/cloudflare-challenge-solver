@@ -84,13 +84,21 @@ impl SolverProvider for LegacyProvider {
         if !self.available() {
             return false;
         }
-        match self.request(self.endpoint("health")).send().await {
+        let health = match self.request(self.endpoint("health")).send().await {
             Ok(response) if response.status().is_success() => read_json(response)
                 .await
                 .ok()
                 .is_some_and(|value| value["status"] == "ok"),
             _ => false,
+        };
+        if !health { return false; }
+        // Invalid submissions create no tasks, but prove both route support and backend credentials.
+        for path in ["recaptcha_v3", "recaptcha_enterprise_v3"] {
+            let Ok(response) = self.request(self.endpoint(path)).send().await else { return false; };
+            let Ok(value) = read_json(response).await else { return false; };
+            if value["errorId"].as_u64() != Some(1) || value["errorCode"] != "ERROR_WRONG_PAGEURL" { return false; }
         }
+        true
     }
 
     async fn solve(
@@ -101,6 +109,8 @@ impl SolverProvider for LegacyProvider {
         if !self.available() {
             return Err(ProviderError::new(ErrorKind::Unsolvable));
         }
+        if context.cancellation.is_cancelled() { return Err(ProviderError::new(ErrorKind::Cancelled)); }
+        if Instant::now() >= context.deadline { return Err(ProviderError::new(ErrorKind::ExecutionTimeout)); }
         let path = match job.kind {
             SolveKind::Turnstile => "turnstile",
             SolveKind::CfClearance => "cf_clearance",

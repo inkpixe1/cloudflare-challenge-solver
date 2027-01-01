@@ -21,7 +21,8 @@ if [ -n "$(git -C "$engine_dir" status --porcelain --untracked-files=all)" ]; th
   echo 'upstream has local changes; preserve them before updating' >&2
   exit 1
 fi
-if ! git -C "$project_root" diff --quiet -- third_party/cf-engine; then
+if ! git -C "$project_root" diff --quiet -- third_party/cf-engine \
+    || ! git -C "$project_root" diff --cached --quiet -- third_party/cf-engine; then
   echo 'a submodule update is already pending in the working tree' >&2
   exit 1
 fi

@@ -10,14 +10,21 @@ on:
         description: Publish the validated images to GHCR
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ github.workflow }}-${{ github.ref }}-${{ inputs.ref }}
   cancel-in-progress: true
 jobs:
   checks:
     uses: ./.github/workflows/verify.yml
+    with:
+      ref: ${{ inputs.ref || github.sha }}
   build:
     strategy:
       fail-fast: false
@@ -32,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
           persist-credentials: false
       - name: Verify source pins
@@ -42,6 +50,7 @@ jobs:
         run: |
           mkdir -p artifacts
           echo "engine=$(git -C third_party/cf-engine rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "wrapper=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           docker buildx imagetools inspect rust:1.93.0-bookworm > artifacts/rust-base.txt
           docker buildx imagetools inspect debian:bookworm-slim > artifacts/runtime-base.txt
       - name: Build native image on the remote runner
@@ -53,18 +62,31 @@ jobs:
           load: true
           tags: solver-ci:${{ matrix.arch }}
           build-args: |
-            WRAPPER_REVISION=${{ github.sha }}
+            WRAPPER_REVISION=${{ steps.meta.outputs.wrapper }}
             ENGINE_REVISION=${{ steps.meta.outputs.engine }}
           cache-from: type=gha,scope=solver-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=solver-${{ matrix.arch }}
           provenance: false
       - name: Exercise image against controlled target
         run: python3 scripts/image-smoke.py --image solver-ci:${{ matrix.arch }}
+      - name: Package pinned optional WARP sidecar
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/warp/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: warp-ci:${{ matrix.arch }}
+          cache-from: type=gha,scope=warp-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=warp-${{ matrix.arch }}
+          provenance: false
+      - name: Verify sidecar architecture without registering an account
+        run: docker run --rm --entrypoint /app/usque warp-ci:${{ matrix.arch }} --help
       - name: Export validated image
         env:
           IMAGE_ARCH: ${{ matrix.arch }}
         run: |
-          docker save "solver-ci:$IMAGE_ARCH" | gzip > "artifacts/solver-$IMAGE_ARCH.tar.gz"
+          docker save "solver-ci:$IMAGE_ARCH" "warp-ci:$IMAGE_ARCH" | gzip > "artifacts/solver-$IMAGE_ARCH.tar.gz"
           docker image inspect "solver-ci:$IMAGE_ARCH" > artifacts/image-inspect.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -102,10 +124,15 @@ jobs:
             gzip -dc "artifacts/solver-image-$arch/solver-$arch.tar.gz" | docker load
             docker tag "solver-ci:$arch" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-$arch"
             docker push "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-$arch"
+            docker tag "warp-ci:$arch" "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION-$arch"
+            docker push "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION-$arch"
           done
           docker buildx imagetools create -t "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION" \
             "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-amd64" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-arm64"
+          docker buildx imagetools create -t "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION" \
+            "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION-amd64" "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION-arm64"
           if [ "$SOURCE_REF_TYPE" = tag ]; then
             docker buildx imagetools create -t "$IMAGE_REPOSITORY:$SOURCE_REF" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION"
+            docker buildx imagetools create -t "${IMAGE_REPOSITORY}-warp:$SOURCE_REF" "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION"
           fi
           docker buildx imagetools inspect "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
