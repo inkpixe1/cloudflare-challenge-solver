@@ -158,17 +158,14 @@ impl SolverProvider for CliProvider {
         if context.deadline <= tokio::time::Instant::now() {
             return Err(ProviderError::new(ErrorKind::ExecutionTimeout));
         }
-        let mut child = self
-            .command(job, &context)
-            .spawn()
-            .map_err(|error| {
-                tracing::warn!(
-                    error_kind = ?error.kind(),
-                    os_error = error.raw_os_error(),
-                    "could not start solver process"
-                );
-                ProviderError::new(ErrorKind::Crashed)
-            })?;
+        let mut child = self.command(job, &context).spawn().map_err(|error| {
+            tracing::warn!(
+                error_kind = ?error.kind(),
+                os_error = error.raw_os_error(),
+                "could not start solver process"
+            );
+            ProviderError::new(ErrorKind::Crashed)
+        })?;
         let group = ProcessGroup(child.id());
         let stdout = child
             .stdout
