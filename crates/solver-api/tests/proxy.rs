@@ -99,7 +99,11 @@ async fn warp_readiness_requires_an_ip_and_an_active_tunnel() {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut bytes = [0u8; 4096];
             let _ = stream.read(&mut bytes).await;
-            let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", trace.len(), trace);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                trace.len(),
+                trace
+            );
             stream.write_all(response.as_bytes()).await.unwrap();
         });
         let mut config = config();
