@@ -119,6 +119,16 @@ cf_clearance 任务使用 /cf_clearance，仅 url 必填；客户端重放返回
 
 显式使用旧 MAX_BROWSERS/BROWSERS、TABS 时，将其乘积作为并发兼容别名；SOLVER_WORKERS 优先。HEADLESS、CHROME_BIN 等浏览器设置仅对旧服务有意义。完整迁移与运行限制见 [运维文档](docs/operations.md)。
 
+## 日志
+
+默认输出带时间戳的 JSON 日志。任务请求到达时立即打印 request_received；成功接收后依次记录 task_queued、task_started、task_completed，失败记录 task_failed。按 request_id 与 task_id 可关联并发任务，日志包含任务类型、目标 origin（协议、域名和端口）、provider、代理来源、队列占用及排队/执行耗时。HTTP 响应的 X-Request-ID 可用于定位对应请求。
+
+~~~sh
+docker compose logs -f --tail=100 solver
+~~~
+
+鉴权、参数或容量拒绝使用 WARN；健康检查、结果轮询和进程细节使用 DEBUG。排障时在 .env 设置 RUST_LOG=solver_api=debug,provider_proofofbots=debug,provider_legacy_http=debug，再重建服务容器。日志不输出 API key、token、cookie 值、sitekey、action/cdata、完整 URL 或代理凭据。事件与字段说明见 [运维日志说明](docs/operations.md#日志与排障)。
+
 ## 更新上游
 
 主仓库的 submodule gitlink 是唯一源码版本锁。日常更新：

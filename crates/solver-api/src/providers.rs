@@ -15,6 +15,7 @@ pub struct ProviderSlot {
     pub provider: Arc<dyn SolverProvider>,
     pub gate: Arc<Semaphore>,
     healthy: AtomicBool,
+    checked: AtomicBool,
 }
 
 impl ProviderSlot {
@@ -23,6 +24,7 @@ impl ProviderSlot {
             provider,
             gate: Arc::new(Semaphore::new(workers)),
             healthy: AtomicBool::new(false),
+            checked: AtomicBool::new(false),
         }
     }
 
@@ -31,8 +33,16 @@ impl ProviderSlot {
     }
 
     pub async fn refresh(&self) {
-        self.healthy
-            .store(self.provider.check_ready().await, Ordering::Release);
+        let ready = self.provider.check_ready().await && self.provider.available();
+        let previous = self.healthy.swap(ready, Ordering::AcqRel);
+        let checked = self.checked.swap(true, Ordering::AcqRel);
+        if !checked || previous != ready {
+            if ready {
+                tracing::info!(event = "provider_readiness", provider = self.provider.id(), ready, "solver provider is ready");
+            } else {
+                tracing::warn!(event = "provider_readiness", provider = self.provider.id(), ready, "solver provider is unavailable");
+            }
+        }
     }
 }
 

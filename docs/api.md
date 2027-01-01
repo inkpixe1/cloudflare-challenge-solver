@@ -4,6 +4,8 @@
 
 机器可读契约见 [OpenAPI 3.1](openapi.json)。
 
+响应包含本服务生成的 X-Request-ID，可用于关联请求日志。后台任务日志同时包含该请求的 request_id 和返回的 taskId（日志字段 task_id）。
+
 ## 鉴权
 
 设置 API_KEY 后，/health 和 /ready 以外的端点需要以下任一凭据，优先级从上到下：

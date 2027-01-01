@@ -3,7 +3,7 @@
   "info": {
     "title": "Cloudflare Challenge Solver compatibility API",
     "version": "1.2.0",
-    "description": "Core serves Cloudflare tasks through the pinned CLI. reCAPTCHA requires the optional legacy HTTP provider. POST body fields take precedence over query fields. Credentials: X-API-Key, then Bearer, then query."
+    "description": "Core serves Cloudflare tasks through the pinned CLI. reCAPTCHA requires the optional legacy HTTP provider. POST body fields take precedence over query fields. Credentials: X-API-Key, then Bearer, then query. Responses include a server-generated X-Request-ID header for correlating request and task logs."
   },
   "servers": [
     {

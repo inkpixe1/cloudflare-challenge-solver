@@ -160,6 +160,7 @@ impl SolverProvider for CliProvider {
         }
         let mut child = self.command(job, &context).spawn().map_err(|error| {
             tracing::warn!(
+                event = "engine_spawn_failed",
                 error_kind = ?error.kind(),
                 os_error = error.raw_os_error(),
                 "could not start solver process"
@@ -167,6 +168,7 @@ impl SolverProvider for CliProvider {
             ProviderError::new(ErrorKind::Crashed)
         })?;
         let group = ProcessGroup(child.id());
+        tracing::debug!(event = "engine_started", pid = child.id(), "solver process started");
         let stdout = child
             .stdout
             .take()
@@ -197,7 +199,7 @@ impl SolverProvider for CliProvider {
                             Ok(_) => Err(ProviderError::new(ErrorKind::InvalidOutput)),
                         }
                     } else {
-                        tracing::warn!(?status, "solver process exited unexpectedly");
+                        tracing::warn!(event = "engine_exit_failed", ?status, "solver process exited unexpectedly");
                         Err(ProviderError::new(ErrorKind::Crashed))
                     }
                 },
@@ -206,6 +208,7 @@ impl SolverProvider for CliProvider {
         };
         // Reap before returning, including on pipe overflow, cancellation and timeout.
         terminate(&mut child, &group, self.config.terminate_grace).await;
+        tracing::debug!(event = "engine_reaped", pid = group.0, "solver process reaped");
         drop(group);
         result
     }

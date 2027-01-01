@@ -1,4 +1,4 @@
-use crate::{config::Config, providers::Providers};
+use crate::{config::Config, logging, providers::Providers};
 use futures_util::FutureExt;
 use sha2::{Digest, Sha256};
 use solver_contract::{ErrorKind, ExecutionContext, ProviderError, SolveJob, SolveResult};
@@ -16,6 +16,7 @@ use tokio::{
     time::{Instant, sleep_until, timeout, timeout_at},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tracing::Instrument;
 
 pub type Owner = [u8; 32];
 
@@ -32,6 +33,7 @@ pub enum TaskView {
 struct Task {
     owner: Owner,
     created: Instant,
+    started: Option<Instant>,
     state: TaskView,
     cancellation: CancellationToken,
 }
@@ -47,6 +49,7 @@ pub struct TaskService {
     stop_queue: CancellationToken,
     accepting: AtomicBool,
     warp_ready: AtomicBool,
+    warp_checked: AtomicBool,
 }
 
 impl TaskService {
@@ -56,6 +59,7 @@ impl TaskService {
             pending: Arc::new(Semaphore::new(config.max_queue)),
             preflight: Arc::new(Semaphore::new(config.workers.clamp(1, 8))),
             warp_ready: AtomicBool::new(config.warp_proxy.is_none()),
+            warp_checked: AtomicBool::new(false),
             config,
             providers,
             tasks: Mutex::new(HashMap::new()),
@@ -67,13 +71,13 @@ impl TaskService {
 
     pub fn submit(self: &Arc<Self>, job: SolveJob, owner: Owner) -> Result<String, ProviderError> {
         if !self.accepting.load(Ordering::Acquire) {
-            return Err(ProviderError::new(ErrorKind::NoSlot));
+            return Err(self.reject(&job, "shutting_down"));
         }
         let pending = self
             .pending
             .clone()
             .try_acquire_owned()
-            .map_err(|_| ProviderError::new(ErrorKind::NoSlot))?;
+            .map_err(|_| self.reject(&job, "queue_full"))?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         let cancellation = CancellationToken::new();
         let created = Instant::now();
@@ -81,14 +85,18 @@ impl TaskService {
         {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             self.purge_locked(&mut tasks);
-            if tasks.len() >= self.config.max_tasks || !self.accepting.load(Ordering::Acquire) {
-                return Err(ProviderError::new(ErrorKind::NoSlot));
+            if !self.accepting.load(Ordering::Acquire) {
+                return Err(self.reject(&job, "shutting_down"));
+            }
+            if tasks.len() >= self.config.max_tasks {
+                return Err(self.reject(&job, "task_store_full"));
             }
             tasks.insert(
                 id.clone(),
                 Task {
                     owner,
                     created,
+                    started: None,
                     state: TaskView::Processing,
                     cancellation: cancellation.clone(),
                 },
@@ -98,7 +106,36 @@ impl TaskService {
         }
         let service = self.clone();
         let task_id = id.clone();
-        let kind = job.kind;
+        let provider = self.providers.for_kind(job.kind);
+        let proxy_source = if job.probe_proxy {
+            "request"
+        } else if self.config.warp_proxy.is_some() {
+            "warp"
+        } else if job.proxy.is_some() {
+            "default"
+        } else {
+            "direct"
+        };
+        let span = tracing::info_span!(
+            "task",
+            task_id = %id,
+            task_type = logging::task_type(job.kind),
+            target_origin = %logging::target_origin(&job.url),
+            provider = provider.as_ref().map(|slot| slot.provider.id()).unwrap_or("unconfigured"),
+            proxy_source,
+            timeout_ms = job.execution_budget.as_millis() as u64,
+        );
+        span.in_scope(|| {
+            let (capacity, available, active) = self.snapshot();
+            tracing::info!(
+                event = "task_queued",
+                capacity,
+                available,
+                active,
+                queued = self.config.max_queue - self.pending.available_permits(),
+                "task accepted and queued"
+            );
+        });
         tokio::spawn(async move {
             let _tracked = tracked;
             let outcome =
@@ -106,11 +143,30 @@ impl TaskService {
                     .catch_unwind()
                     .await;
             if outcome.is_err() {
+                tracing::error!(event = "task_panicked", "task execution panicked");
                 service.finish(&task_id, Err(ProviderError::new(ErrorKind::Crashed)));
             }
-            tracing::debug!(task_id, ?kind, "task resources released");
-        });
+            let (_, available, active) = service.snapshot();
+            tracing::debug!(event = "task_resources_released", available, active, "task resources released");
+        }.instrument(span));
         Ok(id)
+    }
+
+    fn reject(&self, job: &SolveJob, reason: &'static str) -> ProviderError {
+        let (capacity, available, active) = self.snapshot();
+        tracing::warn!(
+            event = "task_rejected",
+            task_type = logging::task_type(job.kind),
+            target_origin = %logging::target_origin(&job.url),
+            reason,
+            error_code = "ERROR_NO_SLOT_AVAILABLE",
+            capacity,
+            available,
+            active,
+            queued = self.config.max_queue - self.pending.available_permits(),
+            "task admission rejected"
+        );
+        ProviderError::new(ErrorKind::NoSlot)
     }
 
     async fn run(
@@ -134,6 +190,7 @@ impl TaskService {
                 return Err(ProviderError::new(ErrorKind::ProxyUnavailable));
             }
             if job.probe_proxy {
+                tracing::debug!(event = "proxy_probe_started", "request proxy probe started");
                 let _probe = self
                     .preflight
                     .acquire()
@@ -142,6 +199,7 @@ impl TaskService {
                 if let Some(proxy) = &job.proxy {
                     probe_proxy(proxy, &job.url, self.config.probe_timeout).await?;
                 }
+                tracing::debug!(event = "proxy_probe_completed", "request proxy probe passed");
             }
             // Provider permit first: an unavailable backend must not take a global execution slot.
             let provider_permit = slot
@@ -175,7 +233,19 @@ impl TaskService {
             }
         };
         drop(pending);
-        let deadline = Instant::now() + job.execution_budget;
+        let started = Instant::now();
+        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+            task.started = Some(started);
+        }
+        let (_, available, active) = self.snapshot();
+        tracing::info!(
+            event = "task_started",
+            queue_ms = started.duration_since(created).as_millis() as u64,
+            available,
+            active,
+            "task execution started"
+        );
+        let deadline = started + job.execution_budget;
         let context = ExecutionContext {
             deadline,
             cancellation: cancellation.clone(),
@@ -202,27 +272,65 @@ impl TaskService {
     }
 
     fn finish(&self, id: &str, outcome: Result<SolveResult, ProviderError>) {
-        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(task) = tasks.get_mut(id)
-            && matches!(task.state, TaskView::Processing)
-        {
-            if let Err(error) = &outcome {
-                tracing::info!(task_id = id, error_kind = ?error.kind, "task failed");
+        let outcome = outcome.map(Arc::new);
+        let (queue_ms, execution_ms, total_ms, phase) = {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(task) = tasks.get_mut(id) else { return; };
+            if !matches!(task.state, TaskView::Processing) { return; }
+            let now = Instant::now();
+            let queue_ms = task.started.unwrap_or(now).duration_since(task.created).as_millis() as u64;
+            let execution_ms = task.started.map(|start| now.duration_since(start).as_millis() as u64).unwrap_or(0);
+            let total_ms = now.duration_since(task.created).as_millis() as u64;
+            let phase = if task.started.is_some() { "execution" } else { "admission" };
+            task.state = TaskView::Complete(outcome.clone());
+            (queue_ms, execution_ms, total_ms, phase)
+        };
+        match &outcome {
+            Ok(result) => {
+                tracing::info!(
+                    event = "task_completed",
+                    queue_ms, execution_ms, total_ms,
+                    provider_elapsed_ms = result.elapsed_ms,
+                    has_token = result.token.is_some(),
+                    cookies_count = result.cookies.len(),
+                    "task completed successfully"
+                );
             }
-            task.state = TaskView::Complete(outcome.map(Arc::new));
+            Err(error) => {
+                tracing::warn!(
+                    event = "task_failed",
+                    queue_ms, execution_ms, total_ms, phase,
+                    error_kind = ?error.kind,
+                    error_code = error.code(),
+                    error_description = error.message,
+                    "task failed"
+                );
+            }
         }
     }
 
     pub fn view(&self, id: &str, owner: Owner) -> Option<TaskView> {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
         self.purge_locked(&mut tasks);
-        tasks
+        let view = tasks
             .get(id)
             .filter(|task| task.owner == owner && task.created.elapsed() < self.config.task_ttl)
-            .map(|task| task.state.clone())
+            .map(|task| task.state.clone());
+        if let Some(view) = &view {
+            let status = match view {
+                TaskView::Processing => "processing",
+                TaskView::Complete(Ok(_)) => "ready",
+                TaskView::Complete(Err(_)) => "failed",
+            };
+            tracing::debug!(event = "result_polled", task_id = id, status, "task result queried");
+        } else {
+            tracing::debug!(event = "result_not_found", "task not found, not owned or expired");
+        }
+        view
     }
 
     fn purge_locked(&self, tasks: &mut HashMap<String, Task>) {
+        let before = tasks.len();
         tasks.retain(|_, task| {
             if task.created.elapsed() < self.config.task_ttl {
                 return true;
@@ -230,6 +338,10 @@ impl TaskService {
             task.cancellation.cancel();
             matches!(task.state, TaskView::Processing)
         });
+        let removed = before - tasks.len();
+        if removed > 0 {
+            tracing::debug!(event = "tasks_expired", removed, retained = tasks.len(), "expired task records removed");
+        }
     }
 
     pub fn cleanup(&self) {
@@ -259,11 +371,27 @@ impl TaskService {
             )
             .await
             .is_ok();
-            self.warp_ready.store(ready, Ordering::Release);
+            let previous = self.warp_ready.swap(ready, Ordering::AcqRel);
+            let checked = self.warp_checked.swap(true, Ordering::AcqRel);
+            if !checked || previous != ready {
+                if ready {
+                    tracing::info!(event = "warp_readiness", ready, "external WARP proxy is ready");
+                } else {
+                    tracing::warn!(event = "warp_readiness", ready, "external WARP proxy is unavailable");
+                }
+            }
         }
     }
 
     pub async fn shutdown(&self) {
+        let (_, _, active) = self.snapshot();
+        tracing::info!(
+            event = "service_stopping",
+            active,
+            queued = self.config.max_queue - self.pending.available_permits(),
+            grace_seconds = self.config.shutdown_grace.as_secs(),
+            "service stopping; draining accepted tasks"
+        );
         {
             let _tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             self.accepting.store(false, Ordering::Release);
@@ -274,6 +402,7 @@ impl TaskService {
             .await
             .is_err()
         {
+            tracing::warn!(event = "shutdown_cancelling", "shutdown grace expired; cancelling remaining tasks");
             for task in self
                 .tasks
                 .lock()
@@ -287,10 +416,13 @@ impl TaskService {
                 .is_err()
             {
                 tracing::warn!(
+                    event = "shutdown_incomplete",
                     "shutdown deadline reached; remote legacy tasks may still be draining"
                 );
+                return;
             }
         }
+        tracing::info!(event = "service_drained", "accepted tasks drained");
     }
 }
 
