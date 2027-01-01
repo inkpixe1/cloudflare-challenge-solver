@@ -2,17 +2,14 @@ name: image
 on:
   push:
     branches: [main, 'feat/**', 'fix/**', 'chore/**']
-    tags: ['v*']
     paths-ignore: ['docs/**', 'README.md']
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the validated solver image to GHCR
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       ref:
+        type: string
+        default: ''
+      version:
         type: string
         default: ''
 permissions:
@@ -25,6 +22,7 @@ jobs:
     uses: ./.github/workflows/verify.yml
     with:
       ref: ${{ inputs.ref || github.sha }}
+      version: ${{ inputs.version || '' }}
   build:
     strategy:
       fail-fast: false
@@ -47,10 +45,11 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build metadata
         id: meta
+        env:
+          RELEASE_VERSION: ${{ inputs.version || '' }}
         run: |
           mkdir -p artifacts
-          echo "engine=$(git -C third_party/cf-engine rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "wrapper=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python3 scripts/release.py context --version "$RELEASE_VERSION"
           docker buildx imagetools inspect rust:1.93.0-bookworm > artifacts/rust-base.txt
           docker buildx imagetools inspect debian:bookworm-slim > artifacts/runtime-base.txt
       - name: Build native image on the remote runner
@@ -62,61 +61,36 @@ jobs:
           load: true
           tags: solver-ci:${{ matrix.arch }}
           build-args: |
-            WRAPPER_REVISION=${{ steps.meta.outputs.wrapper }}
+            VERSION=${{ steps.meta.outputs.version }}
+            WRAPPER_REVISION=${{ steps.meta.outputs.revision }}
             ENGINE_REVISION=${{ steps.meta.outputs.engine }}
+            SOURCE_URL=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=solver-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=solver-${{ matrix.arch }}
           provenance: false
       - name: Exercise image against controlled target
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           python3 -m pip install --disable-pip-version-check h2==4.3.0
-          python3 scripts/image-smoke.py --image solver-ci:${{ matrix.arch }}
+          python3 scripts/image-smoke.py --image solver-ci:${{ matrix.arch }} --expected-version "$EXPECTED_VERSION" --metadata-output artifacts/version.json
       - name: Export validated image
         env:
           IMAGE_ARCH: ${{ matrix.arch }}
+          RELEASE_VERSION: ${{ inputs.version || '' }}
+          IMAGE_REPOSITORY: ${{ steps.meta.outputs.image }}
         run: |
-          docker save "solver-ci:$IMAGE_ARCH" | gzip > "artifacts/solver-$IMAGE_ARCH.tar.gz"
+          export_ref="solver-ci:$IMAGE_ARCH"
+          if [ -n "$RELEASE_VERSION" ]; then
+            export_ref="$IMAGE_REPOSITORY:v$RELEASE_VERSION"
+            docker tag "solver-ci:$IMAGE_ARCH" "$export_ref"
+          fi
+          docker save "$export_ref" | gzip > "artifacts/solver-$IMAGE_ARCH.tar.gz"
           docker image inspect "solver-ci:$IMAGE_ARCH" > artifacts/image-inspect.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: solver-image-${{ matrix.arch }}
           path: artifacts/
-          retention-days: 7
+          retention-days: 30
       - name: Write summary
         run: echo 'Native image built and smoke-tested. The image archive is attached as an artifact; publication is a separate gated job.' >> "$GITHUB_STEP_SUMMARY"
-  publish:
-    needs: [checks, build]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: solver-image-*
-          path: artifacts
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish architectures and manifest
-        env:
-          IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
-          SOURCE_REVISION: ${{ github.sha }}
-          SOURCE_REF: ${{ github.ref_name }}
-          SOURCE_REF_TYPE: ${{ github.ref_type }}
-        run: |
-          for arch in amd64 arm64; do
-            gzip -dc "artifacts/solver-image-$arch/solver-$arch.tar.gz" | docker load
-            docker tag "solver-ci:$arch" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-$arch"
-            docker push "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-$arch"
-          done
-          docker buildx imagetools create -t "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION" \
-            "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-amd64" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION-arm64"
-          if [ "$SOURCE_REF_TYPE" = tag ]; then
-            docker buildx imagetools create -t "$IMAGE_REPOSITORY:$SOURCE_REF" -t "$IMAGE_REPOSITORY:${SOURCE_REF#v}" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION"
-          fi
-          docker buildx imagetools inspect "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION" >> "$GITHUB_STEP_SUMMARY"

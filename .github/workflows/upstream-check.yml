@@ -73,7 +73,6 @@ jobs:
     if: needs.prepare.outputs.changed == 'true'
     permissions:
       contents: read
-      packages: write # Maximum permission of the called workflow; its publish job remains disabled.
     uses: ./.github/workflows/image.yml
     with:
       ref: ${{ needs.prepare.outputs.revision }}

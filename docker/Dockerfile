@@ -4,7 +4,8 @@ ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a
 
 FROM ${RUST_IMAGE} AS api-builder
 ARG WRAPPER_REVISION
-ENV WRAPPER_REVISION=${WRAPPER_REVISION}
+ARG VERSION=dev
+ENV WRAPPER_REVISION=${WRAPPER_REVISION} SOLVER_VERSION=${VERSION}
 WORKDIR /wrapper
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
@@ -41,7 +42,10 @@ COPY third_party/cf-engine/LICENSE /app/licenses/engine-LICENSE
 ENV PORT=3000 ENGINE_BIN=/app/bin/cf-solve ENGINE_METADATA=/app/engine.json TOKIO_WORKER_THREADS=2
 ARG WRAPPER_REVISION
 ARG ENGINE_REVISION
-LABEL org.opencontainers.image.source="https://github.com/inkpixe1/cloudflare-challenge-solver" \
+ARG VERSION=dev
+ARG SOURCE_URL=https://github.com/inkpixe1/cloudflare-challenge-solver
+LABEL org.opencontainers.image.source="${SOURCE_URL}" \
+    org.opencontainers.image.version="${VERSION}" \
     org.opencontainers.image.revision="${WRAPPER_REVISION}" \
     org.opencontainers.image.licenses="MIT" \
     io.inkpixe1.solver.engine.revision="${ENGINE_REVISION}"

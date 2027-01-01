@@ -9,12 +9,27 @@ on:
       ref:
         type: string
         default: ''
+      version:
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  release-automation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Test release selection, immutable artifacts and recovery
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+      - name: Validate GitHub Actions workflows on the remote runner
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= -pyflakes=
   wrapper:
     strategy:
       fail-fast: false
@@ -28,6 +43,10 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Set compiled version metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version || '' }}
+        run: python3 scripts/release.py context --version "$RELEASE_VERSION"
       - name: Install pinned toolchain (remote runner only)
         run: rustup toolchain install 1.93.0 --profile minimal --component rustfmt --component clippy
       - name: Record the committed dependency lock

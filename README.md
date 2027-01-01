@@ -32,8 +32,8 @@ core 镜像直接提供 Cloudflare 两类任务。上游当前没有对应的 re
 
 构建只能在本服务器之外进行。本项目的 Compose 文件只有 image，没有 build；容器启动不会安装依赖、拉取源码或编译。
 
-1. 通过远程 image 工作流构建镜像。普通分支构建只保存镜像归档 artifact；发布标签或显式选择 publish 才推送 GHCR。
-2. 复制 .env.example 为 .env，设置 API_KEY 和已发布的 SOLVER_IMAGE，生产环境建议使用 digest。
+1. 从 [GitHub Releases](https://github.com/inkpixe1/cloudflare-challenge-solver/releases) 下载 deployment.tar.gz，或获取仓库中的 Compose 和环境模板。正式镜像由推送 v* tag 自动发布。
+2. 复制 .env.example 为 .env，设置 API_KEY。仓库模板默认使用 latest；Release 部署包固定对应版本，生产环境可进一步固定 digest。
 3. 在部署机拉取并启动：
 
 ~~~sh
@@ -43,11 +43,11 @@ docker compose pull
 docker compose up -d
 ~~~
 
-部署示例使用 1.2.0 版本镜像，完整版本说明见 [CHANGELOG](CHANGELOG.md)。仅下载 CI 归档时，可以在部署机先 docker load，再将 SOLVER_IMAGE 改为归档中的镜像名；这不会构建镜像。
+latest 指向最高已完成发布的稳定版，排除预发布和草稿。拉取并重建容器才会更新运行服务。版本说明见 [GitHub Releases](https://github.com/inkpixe1/cloudflare-challenge-solver/releases)，历史记录见 [CHANGELOG](CHANGELOG.md)。Release 的离线镜像归档使用正式版本标签，下载后可直接导入：
 
 ~~~sh
 gzip -dc solver-amd64.tar.gz | docker load
-# .env 设置 SOLVER_IMAGE=solver-ci:amd64 后执行 docker compose up -d
+# .env 设置 SOLVER_IMAGE 为同一 Release 的版本镜像后执行 docker compose up -d
 ~~~
 
 core 使用非 root 用户、只读文件系统和临时 /tmp；不需要 Chrome、Xvfb 或额外 /dev/shm。默认并发为 2，需要根据实际峰值内存调整。
@@ -156,6 +156,8 @@ verify 工作流在云端原生 amd64/arm64 runner 执行编译、API/任务/适
 
 这些检查不代表已验证真实验证码通过率。真实 Turnstile token 的服务端校验、整页挑战重放、代理完整矩阵、WARP 出口和实际业务跨域场景，需要在自有或授权环境另行验证。
 
-发布镜像同时记录 wrapper revision 与 engine revision，可从 /version 和 OCI labels 查询。回滚切换上一个已验证镜像 digest；容器不会跟随上游 main 自动变化。
+发布镜像同时记录 tag 版本、wrapper revision 与 engine revision，可从 /version 和 OCI labels 查询。版本在构建时固定，上游引擎的版本独立维护。回滚切换上一个已验证镜像 digest；容器不会跟随上游 main 自动变化。
+
+发版只需在已合并 main 的提交上创建并推送 vX.Y.Z 或预发布 tag，云端自动完成验证、镜像发布、Release 附件和 latest 同步，无需修改多处版本号。具体流程与失败恢复见 [发布说明](docs/releasing.md)。
 
 架构边界和取舍见 [详细设计](docs/integration-design.md)。上游及包装层许可证随镜像一并保留。

@@ -8,13 +8,13 @@
 
 ## 工作流
 
-verify 原生验证 amd64、arm64 上的 API、任务、进程及旧后端契约。image 独立构建两个 Cargo 项目，执行容器验证，并生成各架构的 solver-image artifact。归档仅包含主服务 solver-ci:<arch> 镜像。
+verify 原生验证 amd64、arm64 上的 API、任务、进程及旧后端契约，并检查发布选择、附件恢复及工作流语法。image 独立构建两个 Cargo 项目，执行容器验证，并生成各架构的 solver-image artifact，保留 30 天。普通构建归档使用 solver-ci:<arch>，正式发布归档使用对应版本的主服务镜像。
 
-普通分支构建不推送 GHCR。通过 GitHub Actions 页面手动运行 image 并选择 publish，或由正式 v* 标签触发发布，才生成主服务的 GHCR 多架构镜像。工作流通过后可查看摘要中的 digest，再更新部署机 .env 中的 SOLVER_IMAGE。
+普通分支及手动 image 构建只验证和保存归档。唯一新版本发布入口是推送 v* tag，由 release 工作流校验 tag 与 main 关系、复用 image 验证，再发布 GHCR 多架构镜像和 GitHub Release。正式版本成功后调用 latest 工作流，按 SemVer 同步最高已发布稳定版；预发布不触碰 latest。详见 [发布与恢复](releasing.md)。
 
 upstream-check 需要仓库允许工作流创建 PR。可以配置 UPSTREAM_UPDATE_TOKEN；未配置时使用 GITHUB_TOKEN。机器人提 PR 后的验证由同一工作流显式调用，不依赖 push/PR 事件是否会被 GitHub 再触发。任何更新都不会自动合并或修改运行容器。
 
-源码版本以主仓库 gitlink 为准，engine.json 只是构建产物。镜像记录完整 wrapper revision、engine revision、平台、适配器契约和二进制 SHA-256；/version 与 OCI labels 可用于排障。
+上游源码版本以主仓库 gitlink 为准，engine.json 只是构建产物。包装层正式版本取自 tag，并在构建时注入；Cargo 包版本用于内部依赖元数据。镜像记录完整 wrapper revision、engine revision、平台、适配器契约和二进制 SHA-256；/version 与 OCI labels 可用于排障。Release 的 release-manifest.json 记录实际发布的多架构和单架构 digest。
 
 ## 日志与排障
 
