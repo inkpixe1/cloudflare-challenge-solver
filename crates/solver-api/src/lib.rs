@@ -112,7 +112,11 @@ async fn dispatch(state: AppState, request: Request) -> Response {
         return response;
     }
     if parts.method != Method::GET && parts.method != Method::POST {
-        tracing::debug!(event = "request_rejected", reason = "unsupported_method", "request rejected");
+        tracing::debug!(
+            event = "request_rejected",
+            reason = "unsupported_method",
+            "request rejected"
+        );
         return error(StatusCode::NOT_FOUND, "ERROR_WRONG_PAGEURL", "Not Found");
     }
     match path {
@@ -164,7 +168,11 @@ async fn dispatch(state: AppState, request: Request) -> Response {
         | "/recaptcha_v3"
         | "/recaptcha_enterprise_v3" => {}
         _ => {
-            tracing::debug!(event = "request_rejected", reason = "unknown_route", "request rejected");
+            tracing::debug!(
+                event = "request_rejected",
+                reason = "unknown_route",
+                "request rejected"
+            );
             return error(StatusCode::NOT_FOUND, "ERROR_WRONG_PAGEURL", "Not Found");
         }
     }
@@ -172,7 +180,12 @@ async fn dispatch(state: AppState, request: Request) -> Response {
         match tokio::time::timeout(Duration::from_secs(15), to_bytes(body, MAX_BODY_BYTES)).await {
             Ok(Ok(bytes)) => serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
             Ok(Err(_)) => {
-                tracing::warn!(event = "request_rejected", reason = "body_too_large", http_status = 413, "request body rejected");
+                tracing::warn!(
+                    event = "request_rejected",
+                    reason = "body_too_large",
+                    http_status = 413,
+                    "request body rejected"
+                );
                 return error(
                     StatusCode::PAYLOAD_TOO_LARGE,
                     "ERROR_WRONG_PAGEURL",
@@ -180,7 +193,12 @@ async fn dispatch(state: AppState, request: Request) -> Response {
                 );
             }
             Err(_) => {
-                tracing::warn!(event = "request_rejected", reason = "body_timeout", http_status = 408, "request body timed out");
+                tracing::warn!(
+                    event = "request_rejected",
+                    reason = "body_timeout",
+                    http_status = 408,
+                    "request body timed out"
+                );
                 return error(
                     StatusCode::REQUEST_TIMEOUT,
                     "ERROR_WRONG_PAGEURL",
@@ -195,7 +213,11 @@ async fn dispatch(state: AppState, request: Request) -> Response {
     let params = Params { query, body };
     if path == "/result" {
         let Some(id) = params.get("id") else {
-            tracing::debug!(event = "request_rejected", reason = "missing_task_id", "result query rejected");
+            tracing::debug!(
+                event = "request_rejected",
+                reason = "missing_task_id",
+                "result query rejected"
+            );
             return error(
                 StatusCode::OK,
                 "ERROR_WRONG_CAPTCHA_ID",

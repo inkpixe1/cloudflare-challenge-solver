@@ -44,7 +44,7 @@ queue_ms 包含等待代理预检和执行名额的时间；execution_ms 是本�
 RUST_LOG=solver_api=debug,provider_proofofbots=debug,provider_legacy_http=debug
 ~~~
 
-通过 docker compose up -d 重建服务容器后生效，再使用 docker compose logs -f --tail=100 solver 查看。健康检查和结果轮询只在 DEBUG 输出；未知路由和无效任务 ID 不记录其原始文本。目标仅记录协议、域名和端口，去掉 URL 凭据、路径、query、fragment；sitekey、action/cdata、API key、token、cookie 值、代理凭据及上游 stdout/stderr 均不写入日志。
+通过 docker compose up -d 重建服务容器后生效，再使用 docker compose logs -f --tail=100 solver 查看。健康检查和结果轮询只在 DEBUG 输出；未知路由和无效任务 ID 不记录其原始文本。目标仅记录协议、域名和端口，去掉 URL 凭据、路径、query、fragment，并限制到 256 字节；sitekey、action/cdata、API key、token、cookie 值、代理凭据及上游 stdout/stderr 均不写入日志。
 
 日志行为参考 [Rust 分支的任务日志](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/src/tasks.rs) 和 [Node.js 分支的任务日志](https://github.com/kyuphoenix/cloudflare-solver/blob/0d0f0c695348e5f3f4e7246eeb7e6c7e518235fa/src/tasks.js)，字段由本项目独立维护。
 

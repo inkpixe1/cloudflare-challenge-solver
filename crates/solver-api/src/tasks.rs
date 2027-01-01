@@ -136,19 +136,27 @@ impl TaskService {
                 "task accepted and queued"
             );
         });
-        tokio::spawn(async move {
-            let _tracked = tracked;
-            let outcome =
-                AssertUnwindSafe(service.run(&task_id, job, cancellation, created, pending))
-                    .catch_unwind()
-                    .await;
-            if outcome.is_err() {
-                tracing::error!(event = "task_panicked", "task execution panicked");
-                service.finish(&task_id, Err(ProviderError::new(ErrorKind::Crashed)));
+        tokio::spawn(
+            async move {
+                let _tracked = tracked;
+                let outcome =
+                    AssertUnwindSafe(service.run(&task_id, job, cancellation, created, pending))
+                        .catch_unwind()
+                        .await;
+                if outcome.is_err() {
+                    tracing::error!(event = "task_panicked", "task execution panicked");
+                    service.finish(&task_id, Err(ProviderError::new(ErrorKind::Crashed)));
+                }
+                let (_, available, active) = service.snapshot();
+                tracing::debug!(
+                    event = "task_resources_released",
+                    available,
+                    active,
+                    "task resources released"
+                );
             }
-            let (_, available, active) = service.snapshot();
-            tracing::debug!(event = "task_resources_released", available, active, "task resources released");
-        }.instrument(span));
+            .instrument(span),
+        );
         Ok(id)
     }
 
@@ -199,7 +207,10 @@ impl TaskService {
                 if let Some(proxy) = &job.proxy {
                     probe_proxy(proxy, &job.url, self.config.probe_timeout).await?;
                 }
-                tracing::debug!(event = "proxy_probe_completed", "request proxy probe passed");
+                tracing::debug!(
+                    event = "proxy_probe_completed",
+                    "request proxy probe passed"
+                );
             }
             // Provider permit first: an unavailable backend must not take a global execution slot.
             let provider_permit = slot
@@ -234,7 +245,12 @@ impl TaskService {
         };
         drop(pending);
         let started = Instant::now();
-        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+        if let Some(task) = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(id)
+        {
             task.started = Some(started);
         }
         let (_, available, active) = self.snapshot();
@@ -275,13 +291,28 @@ impl TaskService {
         let outcome = outcome.map(Arc::new);
         let (queue_ms, execution_ms, total_ms, phase) = {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(task) = tasks.get_mut(id) else { return; };
-            if !matches!(task.state, TaskView::Processing) { return; }
+            let Some(task) = tasks.get_mut(id) else {
+                return;
+            };
+            if !matches!(task.state, TaskView::Processing) {
+                return;
+            }
             let now = Instant::now();
-            let queue_ms = task.started.unwrap_or(now).duration_since(task.created).as_millis() as u64;
-            let execution_ms = task.started.map(|start| now.duration_since(start).as_millis() as u64).unwrap_or(0);
+            let queue_ms = task
+                .started
+                .unwrap_or(now)
+                .duration_since(task.created)
+                .as_millis() as u64;
+            let execution_ms = task
+                .started
+                .map(|start| now.duration_since(start).as_millis() as u64)
+                .unwrap_or(0);
             let total_ms = now.duration_since(task.created).as_millis() as u64;
-            let phase = if task.started.is_some() { "execution" } else { "admission" };
+            let phase = if task.started.is_some() {
+                "execution"
+            } else {
+                "admission"
+            };
             task.state = TaskView::Complete(outcome.clone());
             (queue_ms, execution_ms, total_ms, phase)
         };
@@ -289,7 +320,9 @@ impl TaskService {
             Ok(result) => {
                 tracing::info!(
                     event = "task_completed",
-                    queue_ms, execution_ms, total_ms,
+                    queue_ms,
+                    execution_ms,
+                    total_ms,
                     provider_elapsed_ms = result.elapsed_ms,
                     has_token = result.token.is_some(),
                     cookies_count = result.cookies.len(),
@@ -322,9 +355,17 @@ impl TaskService {
                 TaskView::Complete(Ok(_)) => "ready",
                 TaskView::Complete(Err(_)) => "failed",
             };
-            tracing::debug!(event = "result_polled", task_id = id, status, "task result queried");
+            tracing::debug!(
+                event = "result_polled",
+                task_id = id,
+                status,
+                "task result queried"
+            );
         } else {
-            tracing::debug!(event = "result_not_found", "task not found, not owned or expired");
+            tracing::debug!(
+                event = "result_not_found",
+                "task not found, not owned or expired"
+            );
         }
         view
     }
@@ -340,7 +381,12 @@ impl TaskService {
         });
         let removed = before - tasks.len();
         if removed > 0 {
-            tracing::debug!(event = "tasks_expired", removed, retained = tasks.len(), "expired task records removed");
+            tracing::debug!(
+                event = "tasks_expired",
+                removed,
+                retained = tasks.len(),
+                "expired task records removed"
+            );
         }
     }
 
@@ -375,9 +421,17 @@ impl TaskService {
             let checked = self.warp_checked.swap(true, Ordering::AcqRel);
             if !checked || previous != ready {
                 if ready {
-                    tracing::info!(event = "warp_readiness", ready, "external WARP proxy is ready");
+                    tracing::info!(
+                        event = "warp_readiness",
+                        ready,
+                        "external WARP proxy is ready"
+                    );
                 } else {
-                    tracing::warn!(event = "warp_readiness", ready, "external WARP proxy is unavailable");
+                    tracing::warn!(
+                        event = "warp_readiness",
+                        ready,
+                        "external WARP proxy is unavailable"
+                    );
                 }
             }
         }
@@ -402,7 +456,10 @@ impl TaskService {
             .await
             .is_err()
         {
-            tracing::warn!(event = "shutdown_cancelling", "shutdown grace expired; cancelling remaining tasks");
+            tracing::warn!(
+                event = "shutdown_cancelling",
+                "shutdown grace expired; cancelling remaining tasks"
+            );
             for task in self
                 .tasks
                 .lock()

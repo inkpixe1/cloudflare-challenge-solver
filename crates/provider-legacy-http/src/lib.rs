@@ -182,7 +182,10 @@ impl SolverProvider for LegacyProvider {
             self.quarantine();
             return Err(ProviderError::new(ErrorKind::InvalidOutput));
         }
-        tracing::debug!(event = "backend_task_accepted", "legacy backend accepted task");
+        tracing::debug!(
+            event = "backend_task_accepted",
+            "legacy backend accepted task"
+        );
         let drain_deadline = context.deadline + self.config.drain_timeout;
         let mut draining = false;
         loop {
@@ -193,7 +196,10 @@ impl SolverProvider for LegacyProvider {
             let expired = context.cancellation.is_cancelled() || Instant::now() >= context.deadline;
             if expired && !draining {
                 draining = true;
-                tracing::warn!(event = "backend_task_draining", "legacy task exceeded its public deadline; retaining execution slots while draining");
+                tracing::warn!(
+                    event = "backend_task_draining",
+                    "legacy task exceeded its public deadline; retaining execution slots while draining"
+                );
             }
             let response = self
                 .request(self.endpoint("result"))

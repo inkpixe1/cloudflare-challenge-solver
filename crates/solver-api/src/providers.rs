@@ -38,9 +38,19 @@ impl ProviderSlot {
         let checked = self.checked.swap(true, Ordering::AcqRel);
         if !checked || previous != ready {
             if ready {
-                tracing::info!(event = "provider_readiness", provider = self.provider.id(), ready, "solver provider is ready");
+                tracing::info!(
+                    event = "provider_readiness",
+                    provider = self.provider.id(),
+                    ready,
+                    "solver provider is ready"
+                );
             } else {
-                tracing::warn!(event = "provider_readiness", provider = self.provider.id(), ready, "solver provider is unavailable");
+                tracing::warn!(
+                    event = "provider_readiness",
+                    provider = self.provider.id(),
+                    ready,
+                    "solver provider is unavailable"
+                );
             }
         }
     }

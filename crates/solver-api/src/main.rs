@@ -13,13 +13,18 @@ async fn main() {
     }
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,solver_api=info,provider_proofofbots=info,provider_legacy_http=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "warn,solver_api=info,provider_proofofbots=info,provider_legacy_http=info".into()
+            }),
         )
         .json()
         .init();
     if let Err(error) = serve().await {
-        tracing::error!(event = "service_failed", error, "service startup or serving failed");
+        tracing::error!(
+            event = "service_failed",
+            error,
+            "service startup or serving failed"
+        );
         std::process::exit(1);
     }
 }

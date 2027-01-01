@@ -168,7 +168,11 @@ impl SolverProvider for CliProvider {
             ProviderError::new(ErrorKind::Crashed)
         })?;
         let group = ProcessGroup(child.id());
-        tracing::debug!(event = "engine_started", pid = child.id(), "solver process started");
+        tracing::debug!(
+            event = "engine_started",
+            pid = child.id(),
+            "solver process started"
+        );
         let stdout = child
             .stdout
             .take()
@@ -208,7 +212,11 @@ impl SolverProvider for CliProvider {
         };
         // Reap before returning, including on pipe overflow, cancellation and timeout.
         terminate(&mut child, &group, self.config.terminate_grace).await;
-        tracing::debug!(event = "engine_reaped", pid = group.0, "solver process reaped");
+        tracing::debug!(
+            event = "engine_reaped",
+            pid = group.0,
+            "solver process reaped"
+        );
         drop(group);
         result
     }
