@@ -1,0 +1,17 @@
+# Use a separately managed, fixed WARP proxy image; no host TUN/NET_ADMIN needed.
+services:
+  solver:
+    environment:
+      WARP: "1"
+      WARP_PROXY_URL: http://warp:8080
+    depends_on:
+      warp:
+        condition: service_started
+  warp:
+    image: ${WARP_IMAGE:?Set the published warp sidecar image}
+    init: true
+    volumes:
+      - warp-state:/state
+    restart: unless-stopped
+volumes:
+  warp-state:

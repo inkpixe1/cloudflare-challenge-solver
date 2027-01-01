@@ -1,0 +1,22 @@
+# docker compose -f compose.yaml -f compose.compat.yaml up -d
+services:
+  solver:
+    environment:
+      LEGACY_API_URL: http://legacy:3000/
+      LEGACY_API_KEY: ${LEGACY_API_KEY:?Set a separate backend API key}
+    depends_on:
+      legacy:
+        condition: service_healthy
+  legacy:
+    image: ${LEGACY_IMAGE:?Set a fixed reference-service image with the v3 endpoints}
+    environment:
+      API_KEY: ${LEGACY_API_KEY:?Set a separate backend API key}
+      PORT: "3000"
+      WARP: "0"
+      DEFAULT_PROXY: ""
+      HEADLESS: "1"
+      MAX_BROWSERS: "${LEGACY_MAX_BROWSERS:-1}"
+      TABS: "${LEGACY_TABS:-2}"
+    init: true
+    shm_size: 1gb
+    restart: unless-stopped

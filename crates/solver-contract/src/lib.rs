@@ -80,11 +80,15 @@ impl SolveResult {
         if kind.requires_token() && self.token.as_deref().is_none_or(str::is_empty) {
             return Err(ProviderError::new(ErrorKind::InvalidOutput));
         }
-        if self.exit_ip.as_deref().is_some_and(|ip| ip.parse::<std::net::IpAddr>().is_err()) {
+        if self
+            .exit_ip
+            .as_deref()
+            .is_some_and(|ip| ip.parse::<std::net::IpAddr>().is_err())
+        {
             return Err(ProviderError::new(ErrorKind::InvalidOutput));
         }
-        let bytes = serde_json::to_vec(self)
-            .map_err(|_| ProviderError::new(ErrorKind::InvalidOutput))?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|_| ProviderError::new(ErrorKind::InvalidOutput))?;
         if bytes.len() > MAX_RESULT_BYTES {
             return Err(ProviderError::new(ErrorKind::InvalidOutput));
         }
@@ -122,7 +126,9 @@ impl ProviderError {
             ErrorKind::Cancelled => "solver task was cancelled",
             ErrorKind::Crashed => "solver process exited unexpectedly",
             ErrorKind::InvalidOutput => "solver returned an invalid or oversized result",
-            ErrorKind::Unsupported => "this deployment has no provider configured for this task type",
+            ErrorKind::Unsupported => {
+                "this deployment has no provider configured for this task type"
+            }
             ErrorKind::NoSlot => "no free slot before queue timeout",
         };
         Self { kind, message }
@@ -151,11 +157,16 @@ pub trait SolverProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn supports(&self, kind: SolveKind) -> bool;
     /// False after an unconfirmed remote task has quarantined a provider.
-    fn available(&self) -> bool { true }
+    fn available(&self) -> bool {
+        true
+    }
     /// Called by a background readiness monitor, never by a public health probe.
     async fn check_ready(&self) -> bool;
     /// Must observe cancellation/deadline and reclaim owned resources before returning.
     /// Remote providers may drain after the public deadline while retaining a slot.
-    async fn solve(&self, job: &SolveJob, context: ExecutionContext)
-        -> Result<SolveResult, ProviderError>;
+    async fn solve(
+        &self,
+        job: &SolveJob,
+        context: ExecutionContext,
+    ) -> Result<SolveResult, ProviderError>;
 }
