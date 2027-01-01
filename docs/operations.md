@@ -16,6 +16,38 @@ upstream-check 需要仓库允许工作流创建 PR。可以配置 UPSTREAM_UPDA
 
 源码版本以主仓库 gitlink 为准，engine.json 只是构建产物。镜像记录完整 wrapper revision、engine revision、平台、适配器契约和二进制 SHA-256；/version 与 OCI labels 可用于排障。
 
+## 日志与排障
+
+日志使用单行 JSON，包含 timestamp、level、target 和 fields。fields.event 是固定事件名；当前任务上下文位于 span，请求与任务的完整关联链位于 spans。每个 HTTP 请求生成独立 request_id，并通过 X-Request-ID 响应头返回；后台任务保留提交请求的上下文，不会因异步执行或并发而串到其他请求。
+
+| 事件 | 默认级别 | 内容 |
+| --- | --- | --- |
+| service_starting / service_listening | INFO | 版本、监听地址、并发、队列上限、超时、鉴权和出口是否启用 |
+| request_received | 任务端点 INFO，其他 DEBUG | 请求已到达、request_id、固定路由和方法 |
+| task_queued | INFO | task_id、任务类型、目标 origin、provider、proxy_source、执行预算及容量快照 |
+| task_started | INFO | 获得执行名额、queue_ms、正在执行和可用名额 |
+| task_completed | INFO | queue_ms、execution_ms、total_ms、provider_elapsed_ms、是否有 token 及 cookie 数量 |
+| task_failed | WARN | 同一任务的耗时、phase、错误类别、兼容错误码及固定错误描述 |
+| request_rejected / task_rejected | WARN | 鉴权/参数错误，或 queue_full、task_store_full、shutting_down |
+| provider_readiness / warp_readiness | 就绪 INFO，不可用 WARN | 首次检查和状态变化；稳定状态不每五秒重复打印 |
+| result_polled / result_not_found / tasks_expired | DEBUG | 结果查询、过期记录清理；不重复打印任务完成日志 |
+| proxy_probe_started / proxy_probe_completed | DEBUG | 请求指定代理的预检过程 |
+| engine_started / engine_reaped / task_resources_released | DEBUG | 子进程 PID、回收和执行名额释放 |
+| backend_task_draining / backend_quarantined | WARN / ERROR | 旧服务超时后的排空及隔离 |
+| service_stopping / service_drained | INFO | 停止接收、当前任务量和排空完成；超时取消使用 WARN |
+
+queue_ms 包含等待代理预检和执行名额的时间；execution_ms 是本服务观察到的执行时长，total_ms 从任务接收起算。provider_elapsed_ms 来自引擎报告，可能与本服务计时不同。失败的 phase=admission 表示尚未执行（例如队列超时、代理不可用或能力未配置），phase=execution 表示执行阶段失败。容量数值是打印时的快照，不是累计计数。proxy_source 只记录 request、warp、default 或 direct，不记录代理地址。
+
+默认 RUST_LOG 为 warn,solver_api=info,provider_proofofbots=info,provider_legacy_http=info，包含适配器的故障日志。需要详细排障时设置：
+
+~~~dotenv
+RUST_LOG=solver_api=debug,provider_proofofbots=debug,provider_legacy_http=debug
+~~~
+
+通过 docker compose up -d 重建服务容器后生效，再使用 docker compose logs -f --tail=100 solver 查看。健康检查和结果轮询只在 DEBUG 输出；未知路由和无效任务 ID 不记录其原始文本。目标仅记录协议、域名和端口，去掉 URL 凭据、路径、query、fragment，并限制到 256 字节；sitekey、action/cdata、API key、token、cookie 值、代理凭据及上游 stdout/stderr 均不写入日志。
+
+日志行为参考 [Rust 分支的任务日志](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/src/tasks.rs) 和 [Node.js 分支的任务日志](https://github.com/kyuphoenix/cloudflare-solver/blob/0d0f0c695348e5f3f4e7246eeb7e6c7e518235fa/src/tasks.js)，字段由本项目独立维护。
+
 ## 资源和故障语义
 
 SOLVER_WORKERS 是执行任务总上限；MAX_QUEUE 包含正在做或等待代理预检的任务。MAX_TASKS 包含所有未过期记录。超过上限返回兼容错误，不无限创建进程。每个 Cloudflare 任务独占一个 cf-solve 子进程，stdout 有界，stderr 持续排空并丢弃，不写入结果表。

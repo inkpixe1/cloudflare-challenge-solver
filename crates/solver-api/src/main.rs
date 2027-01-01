@@ -13,19 +13,37 @@ async fn main() {
     }
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "solver_api=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "warn,solver_api=info,provider_proofofbots=info,provider_legacy_http=info".into()
+            }),
         )
         .json()
         .init();
     if let Err(error) = serve().await {
-        tracing::error!(error, "service startup failed");
+        tracing::error!(
+            event = "service_failed",
+            error,
+            "service startup or serving failed"
+        );
         std::process::exit(1);
     }
 }
 
 async fn serve() -> Result<(), String> {
     let config = Arc::new(Config::from_env()?);
+    tracing::info!(
+        event = "service_starting",
+        wrapper_version = env!("CARGO_PKG_VERSION"),
+        workers = config.workers,
+        max_queue = config.max_queue,
+        max_tasks = config.max_tasks,
+        default_timeout_ms = config.default_timeout.as_millis() as u64,
+        queue_timeout_ms = config.queue_timeout.as_millis() as u64,
+        authentication = !config.keys.is_empty(),
+        warp_enabled = config.warp_proxy.is_some(),
+        default_proxy_enabled = config.default_proxy.is_some(),
+        "solver API starting"
+    );
     if config.keys.is_empty() {
         tracing::warn!("API_KEY is empty; API authentication is disabled");
     }
@@ -67,7 +85,7 @@ async fn serve() -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .map_err(|_| "cannot bind BIND_ADDRESS / PORT")?;
-    tracing::info!(address = %config.listen, workers = config.workers, "solver API listening");
+    tracing::info!(event = "service_listening", address = %config.listen, workers = config.workers, ready = service.ready(), "solver API listening");
     let app = solver_api::router(AppState {
         service: service.clone(),
         version: solver_api::version_info(engine),

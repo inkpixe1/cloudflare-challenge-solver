@@ -142,7 +142,18 @@ def main():
         assert not caps["tasks"]["recaptcha_v3"]["supported"]
         run("docker", "exec", name, "/app/bin/solver-api", "healthcheck")
         run("docker", "stop", "--time", "45", name)
-        print("image smoke OK: WARP configuration, engine checksum, linkage, non-root read-only runtime, task API and cookie export")
+        output = run("docker", "logs", name, capture_output=True)
+        log_text = output.stdout + output.stderr
+        entries = [json.loads(line) for line in log_text.splitlines() if line.strip()]
+        events = {entry.get("fields", {}).get("event") for entry in entries}
+        assert {"service_starting", "service_listening", "request_received", "task_queued",
+                "task_started", "task_completed", "service_stopping", "service_drained"} <= events
+        assert "result_polled" not in events and "request_completed" not in events
+        for entry in entries:
+            if entry.get("fields", {}).get("event") in {"task_queued", "task_started", "task_completed"}:
+                assert entry["span"]["task_id"] == submitted["taskId"]
+        assert "fixture-api-key" not in log_text and "from-target" not in log_text
+        print("image smoke OK: structured task logs, WARP configuration, engine checksum, linkage, non-root read-only runtime, task API and cookie export")
     except BaseException:
         subprocess.run(["docker", "logs", "--tail", "100", name], check=False)
         raise

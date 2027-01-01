@@ -53,6 +53,7 @@ impl LegacyProvider {
     fn quarantine(&self) {
         self.quarantined.store(true, Ordering::Release);
         tracing::error!(
+            event = "backend_quarantined",
             provider = "legacy-http",
             "backend quarantined: an accepted task could not be confirmed terminal; restart the backend and API together"
         );
@@ -181,13 +182,25 @@ impl SolverProvider for LegacyProvider {
             self.quarantine();
             return Err(ProviderError::new(ErrorKind::InvalidOutput));
         }
+        tracing::debug!(
+            event = "backend_task_accepted",
+            "legacy backend accepted task"
+        );
         let drain_deadline = context.deadline + self.config.drain_timeout;
+        let mut draining = false;
         loop {
             if Instant::now() >= drain_deadline {
                 self.quarantine();
                 return Err(ProviderError::new(ErrorKind::ExecutionTimeout));
             }
             let expired = context.cancellation.is_cancelled() || Instant::now() >= context.deadline;
+            if expired && !draining {
+                draining = true;
+                tracing::warn!(
+                    event = "backend_task_draining",
+                    "legacy task exceeded its public deadline; retaining execution slots while draining"
+                );
+            }
             let response = self
                 .request(self.endpoint("result"))
                 .query(&[("id", id)])

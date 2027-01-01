@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+mod logging;
 pub mod providers;
 pub mod tasks;
 
@@ -17,6 +18,7 @@ use solver_contract::{ProviderError, SolveJob, SolveKind, SolveResult};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
 use tasks::{TaskService, TaskView};
+use tracing::Instrument;
 
 pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 
@@ -31,16 +33,51 @@ pub fn router(state: AppState) -> Router {
 }
 
 async fn handle(State(state): State<AppState>, request: Request) -> Response {
-    let dyno = state.service.config.dyno.clone();
-    let mut response = dispatch(state, request).await;
-    if let Ok(value) = HeaderValue::from_str(&dyno) {
-        response.headers_mut().insert("x-dyno", value);
-    }
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json; charset=utf-8"),
+    let request_id = uuid::Uuid::new_v4().simple().to_string();
+    let route = logging::route(request.uri().path());
+    let method = match request.method().as_str() {
+        "GET" => "GET",
+        "POST" => "POST",
+        _ => "OTHER",
+    };
+    let span = tracing::info_span!(
+        "request",
+        request_id = %request_id,
+        method,
+        route,
     );
-    response
+    async move {
+        let started = tokio::time::Instant::now();
+        if matches!(
+            route,
+            "/turnstile" | "/cf_clearance" | "/recaptcha_v3" | "/recaptcha_enterprise_v3"
+        ) {
+            tracing::info!(event = "request_received", "task request received");
+        } else {
+            tracing::debug!(event = "request_received", "request received");
+        }
+        let dyno = state.service.config.dyno.clone();
+        let mut response = dispatch(state, request).await;
+        if let Ok(value) = HeaderValue::from_str(&dyno) {
+            response.headers_mut().insert("x-dyno", value);
+        }
+        if let Ok(value) = HeaderValue::from_str(&request_id) {
+            response.headers_mut().insert("x-request-id", value);
+        }
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        tracing::debug!(
+            event = "request_completed",
+            http_status = response.status().as_u16(),
+            duration_ms = started.elapsed().as_millis() as u64,
+            "request completed"
+        );
+        response
+    }
+    .instrument(span)
+    .await
 }
 
 async fn dispatch(state: AppState, request: Request) -> Response {
@@ -56,6 +93,13 @@ async fn dispatch(state: AppState, request: Request) -> Response {
             .iter()
             .any(|expected| expected.as_bytes().ct_eq(key.as_bytes()).into())
     {
+        tracing::warn!(
+            event = "request_rejected",
+            reason = "unauthorized",
+            error_code = "ERROR_KEY_DOES_NOT_EXIST",
+            http_status = 401,
+            "request authentication failed"
+        );
         let mut response = error(
             StatusCode::UNAUTHORIZED,
             "ERROR_KEY_DOES_NOT_EXIST",
@@ -68,6 +112,11 @@ async fn dispatch(state: AppState, request: Request) -> Response {
         return response;
     }
     if parts.method != Method::GET && parts.method != Method::POST {
+        tracing::debug!(
+            event = "request_rejected",
+            reason = "unsupported_method",
+            "request rejected"
+        );
         return error(StatusCode::NOT_FOUND, "ERROR_WRONG_PAGEURL", "Not Found");
     }
     match path {
@@ -118,12 +167,25 @@ async fn dispatch(state: AppState, request: Request) -> Response {
         | "/cf_clearance"
         | "/recaptcha_v3"
         | "/recaptcha_enterprise_v3" => {}
-        _ => return error(StatusCode::NOT_FOUND, "ERROR_WRONG_PAGEURL", "Not Found"),
+        _ => {
+            tracing::debug!(
+                event = "request_rejected",
+                reason = "unknown_route",
+                "request rejected"
+            );
+            return error(StatusCode::NOT_FOUND, "ERROR_WRONG_PAGEURL", "Not Found");
+        }
     }
     let body = if parts.method == Method::POST {
         match tokio::time::timeout(Duration::from_secs(15), to_bytes(body, MAX_BODY_BYTES)).await {
             Ok(Ok(bytes)) => serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
             Ok(Err(_)) => {
+                tracing::warn!(
+                    event = "request_rejected",
+                    reason = "body_too_large",
+                    http_status = 413,
+                    "request body rejected"
+                );
                 return error(
                     StatusCode::PAYLOAD_TOO_LARGE,
                     "ERROR_WRONG_PAGEURL",
@@ -131,6 +193,12 @@ async fn dispatch(state: AppState, request: Request) -> Response {
                 );
             }
             Err(_) => {
+                tracing::warn!(
+                    event = "request_rejected",
+                    reason = "body_timeout",
+                    http_status = 408,
+                    "request body timed out"
+                );
                 return error(
                     StatusCode::REQUEST_TIMEOUT,
                     "ERROR_WRONG_PAGEURL",
@@ -145,6 +213,11 @@ async fn dispatch(state: AppState, request: Request) -> Response {
     let params = Params { query, body };
     if path == "/result" {
         let Some(id) = params.get("id") else {
+            tracing::debug!(
+                event = "request_rejected",
+                reason = "missing_task_id",
+                "result query rejected"
+            );
             return error(
                 StatusCode::OK,
                 "ERROR_WRONG_CAPTCHA_ID",
@@ -170,7 +243,16 @@ async fn dispatch(state: AppState, request: Request) -> Response {
     };
     let job = match build_job(kind, &params, config) {
         Ok(job) => job,
-        Err(message) => return error(StatusCode::OK, "ERROR_WRONG_PAGEURL", &message),
+        Err(message) => {
+            tracing::warn!(
+                event = "request_rejected",
+                reason = "invalid_parameters",
+                error_code = "ERROR_WRONG_PAGEURL",
+                error_description = %message,
+                "task request rejected"
+            );
+            return error(StatusCode::OK, "ERROR_WRONG_PAGEURL", &message);
+        }
     };
     match state.service.submit(job, tasks::owner(&key)) {
         Ok(id) => ok(json!({"errorId":0,"taskId":id})),
