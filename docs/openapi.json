@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Cloudflare Challenge Solver compatibility API",
-    "version": "0.1.0",
+    "version": "1.2.0",
     "description": "Core serves Cloudflare tasks through the pinned CLI. reCAPTCHA requires the optional legacy HTTP provider. POST body fields take precedence over query fields. Credentials: X-API-Key, then Bearer, then query."
   },
   "servers": [

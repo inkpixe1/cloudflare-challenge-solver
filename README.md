@@ -43,7 +43,7 @@ docker compose pull
 docker compose up -d
 ~~~
 
-发布前不会假定示例中的 0.1.0 镜像已经存在。仅下载 CI 归档时，可以在部署机先 docker load，再将 SOLVER_IMAGE 改为归档中的镜像名；这不会构建镜像。
+部署示例使用 1.2.0 版本镜像，完整版本说明见 [CHANGELOG](CHANGELOG.md)。仅下载 CI 归档时，可以在部署机先 docker load，再将 SOLVER_IMAGE 改为归档中的镜像名；这不会构建镜像。
 
 ~~~sh
 gzip -dc solver-amd64.tar.gz | docker load

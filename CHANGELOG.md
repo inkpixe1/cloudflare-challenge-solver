@@ -1,0 +1,39 @@
+# 版本记录
+
+## v1.2.0 — 2027-01-01
+
+本项目首次发布兼容 HTTP API 与 Docker 交付。包装层版本为 1.2.0；上游引擎独立固定为 [proofofbots/cloudflare-challenge-solver v1.2.0](https://github.com/proofofbots/cloudflare-challenge-solver/tree/81bc7e2c14916f9238e9c8e2ff2d21a9e1d90b40)。
+
+### 功能
+
+- 上游以 Git submodule 固定完整提交，通过 JSON CLI 独立进程调用，包装层与上游分别维护依赖锁。
+- 提供 Turnstile、cf_clearance、异步任务查询、鉴权、按 key 隔离、有界队列、超时及进程回收。
+- 提供健康检查、就绪状态、双版本信息和实际能力查询接口。
+- 可选 HTTP provider 对接 [kyuphoenix/cloudflare-solver](https://github.com/kyuphoenix/cloudflare-solver)，补齐两个 reCAPTCHA v3 端点；可选 WARP sidecar 提供出口。
+- 提供 amd64/arm64 Docker 镜像、仅使用预构建镜像的 Compose 配置、OpenAPI、升级与回滚文档，以及上游候选版本 PR 工作流。
+
+### 发布产物
+
+主服务镜像：
+
+```text
+ghcr.io/inkpixe1/cloudflare-challenge-solver:1.2.0
+ghcr.io/inkpixe1/cloudflare-challenge-solver:v1.2.0
+```
+
+可选 WARP 镜像：
+
+```text
+ghcr.io/inkpixe1/cloudflare-challenge-solver-warp:1.2.0
+ghcr.io/inkpixe1/cloudflare-challenge-solver-warp:v1.2.0
+```
+
+每个镜像标签包含 linux/amd64、linux/arm64 两种架构。Release 附带各架构镜像归档及 SHA256SUMS；每份归档包含 solver-ci:<arch> 和 warp-ci:<arch>，可在部署机通过 docker load 导入。生产部署建议使用镜像 digest。
+
+### 验证与运行边界
+
+- 构建、契约测试、每架构 50 轮子进程生命周期测试、Clippy、格式检查和镜像 smoke 测试由 GitHub 托管的远程 runner 执行。
+- 默认并发为 2，WARP 默认关闭；任务保存在内存中，自提交起保留 600 秒，服务重启后丢失。
+- core 直接支持 Cloudflare 两类任务；reCAPTCHA v3 需要启用可选参考后端。
+- 上游 cookies 导出范围为原始目标 host；跨域场景需按实际业务验收。
+- 受控目标的自动测试验证接口与引擎链路；真实验证码通过率、WARP 外部隧道及部署代理组合需要在自有或授权环境验证。
