@@ -1,7 +1,12 @@
 #![cfg(unix)]
 use provider_proofofbots::{CliConfig, CliProvider, parse_output};
 use solver_contract::{ErrorKind, ExecutionContext, SolveJob, SolveKind, SolverProvider};
-use std::{os::unix::fs::PermissionsExt, time::Duration};
+use std::{
+    io::Write,
+    os::unix::fs::PermissionsExt,
+    process::{Command, Stdio},
+    time::Duration,
+};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -24,7 +29,22 @@ fn provider(script: &str, limit: usize) -> (tempfile::TempDir, CliProvider) {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("cf-solve");
-    std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // Parallel forks can inherit a parent-owned writer before exec and cause ETXTBSY.
+    // Only this short-lived child opens the executable for writing; waiting for its
+    // exit closes every writer before any solver process can execute the fixture.
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\"", "fixture-writer"])
+        .arg(&binary)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("#!/bin/sh\n{script}\n").as_bytes())
+        .unwrap();
+    assert!(writer.wait().unwrap().success());
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
     let provider = CliProvider::new(CliConfig {
         binary,
