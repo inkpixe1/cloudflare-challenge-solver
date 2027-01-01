@@ -1,0 +1,5 @@
+# The gitlink in the parent repository is the only source revision lock.
+repository = "https://github.com/proofofbots/cloudflare-challenge-solver.git"
+path = "third_party/cf-engine"
+binary = "cf-solve"
+adapter_contract = "proofofbots-cli-v1"

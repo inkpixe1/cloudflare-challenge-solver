@@ -1,0 +1,59 @@
+name: verify
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**', 'chore/**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  wrapper:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Install pinned toolchain (remote runner only)
+        run: rustup toolchain install 1.93.0 --profile minimal --component rustfmt --component clippy
+      - name: Record the committed dependency lock
+        run: |
+          mkdir -p artifacts
+          test -f Cargo.lock
+          cp Cargo.lock artifacts/Cargo.lock
+      - name: Format sources and retain the exact patch
+        run: |
+          cargo fmt --all
+          git diff --binary -- crates > artifacts/wrapper-format.patch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wrapper-source-${{ matrix.runner }}
+          path: artifacts/
+      - name: Check submodule and workspace boundaries
+        run: python3 scripts/check-source.py
+      - name: Compile and test wrapper contracts
+        run: cargo test --workspace --locked
+      - name: Exercise subprocess lifecycle repeatedly
+        run: |
+          for attempt in {1..50}; do
+            echo "Subprocess lifecycle attempt $attempt"
+            cargo test -p provider-proofofbots --test process --locked
+          done
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check formatting
+        run: git diff --exit-code -- crates

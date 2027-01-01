@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Execute on an external CI runner only: test the built image against a local fixture."""
+import argparse
+import http.server
+import json
+import socket
+import socketserver
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+
+class Http1Target(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"solver-container-fixture"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "fixture_cookie=from-target; Path=/; HttpOnly")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+class Target(socketserver.BaseRequestHandler):
+    def handle(self):
+        # Upstream's TLS client also supports cleartext HTTP/2. Use a mature
+        # HTTP/2 fixture, retaining HTTP/1 for engines that negotiate differently.
+        self.request.settimeout(15)
+        preface = self.request.recv(24, socket.MSG_PEEK)
+        if not preface.startswith(b"PRI * HTTP/2.0"):
+            Http1Target(self.request, self.client_address, self.server)
+            return
+        from h2.config import H2Configuration
+        from h2.connection import H2Connection
+        from h2.events import DataReceived, RequestReceived
+        connection = H2Connection(config=H2Configuration(client_side=False))
+        connection.initiate_connection()
+        self.request.sendall(connection.data_to_send())
+        try:
+            while data := self.request.recv(65536):
+                for event in connection.receive_data(data):
+                    if isinstance(event, RequestReceived):
+                        body = b"solver-container-fixture"
+                        connection.send_headers(event.stream_id, [
+                            (b":status", b"200"),
+                            (b"content-type", b"text/plain"),
+                            (b"content-length", str(len(body)).encode()),
+                            (b"set-cookie", b"fixture_cookie=from-target; Path=/; HttpOnly"),
+                        ])
+                        connection.send_data(event.stream_id, body, end_stream=True)
+                    elif isinstance(event, DataReceived):
+                        connection.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
+                self.request.sendall(connection.data_to_send())
+        except (ConnectionError, TimeoutError):
+            pass
+
+
+def available_port():
+    with socket.socket() as stream:
+        stream.bind(("127.0.0.1", 0))
+        return stream.getsockname()[1]
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--image", required=True)
+    args = parser.parse_args()
+    name = "solver-smoke-" + uuid.uuid4().hex[:12]
+    target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Target)
+    threading.Thread(target=target.serve_forever, daemon=True).start()
+    port = available_port()
+    base = f"http://127.0.0.1:{port}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def request(path, body=None, auth=True):
+        headers = {"X-API-Key": "fixture-api-key"} if auth else {}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        with opener.open(request, timeout=5) as response:
+            return json.load(response)
+
+    try:
+        linkage = run("docker", "run", "--rm", "--entrypoint", "/usr/bin/ldd", args.image,
+                      "/app/bin/solver-api", "/app/bin/cf-solve", capture_output=True)
+        assert "not found" not in linkage.stdout + linkage.stderr, "runtime library missing"
+        run("docker", "run", "--detach", "--name", name, "--network", "host", "--read-only",
+            "--tmpfs", "/tmp:size=128m,mode=1777", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges:true", "--env", f"PORT={port}",
+            "--env", "API_KEY=fixture-api-key", "--env", "SOLVER_WORKERS=1", args.image)
+        for _ in range(100):
+            try:
+                if request("/ready", auth=False)["status"] == "ok":
+                    break
+            except (OSError, urllib.error.URLError):
+                pass
+            time.sleep(0.2)
+        else:
+            raise AssertionError("image never became ready")
+        health = request("/health", auth=False)
+        assert health["capacity"] == 1 and health["active"] == 0
+        version = request("/version")
+        assert len(version["engine"]["revision"]) == 40
+        assert len(version["engine"]["binary_sha256"]) == 64
+        submitted = request("/cf_clearance", {"url": f"http://127.0.0.1:{target.server_port}/", "timeout": 10})
+        assert submitted["errorId"] == 0, submitted
+        for _ in range(150):
+            result = request("/result?id=" + submitted["taskId"])
+            if result.get("status") != "processing":
+                break
+            time.sleep(0.1)
+        if result.get("status") != "ready":
+            # Controlled local fixture only: expose CLI diagnostics to explain image failures.
+            subprocess.run(["docker", "exec", name, "/app/bin/cf-solve",
+                            f"http://127.0.0.1:{target.server_port}/", "--json", "--wait", "5"], check=False)
+            raise AssertionError(result)
+        solution = result["solution"]
+        assert solution["userAgent"] and solution["userAgent"] == solution["user_agent"]
+        assert {"name": "fixture_cookie", "value": "from-target", "domain": "", "path": "/"} in solution["cookies"]
+        assert "cf_clearance" not in solution, "fixture must not fabricate a clearance"
+        caps = request("/capabilities")
+        assert caps["tasks"]["turnstile"]["supported"]
+        assert not caps["tasks"]["recaptcha_v3"]["supported"]
+        run("docker", "exec", name, "/app/bin/solver-api", "healthcheck")
+        run("docker", "stop", "--time", "45", name)
+        print("image smoke OK: engine checksum, linkage, non-root read-only runtime, task API and cookie export")
+    except BaseException:
+        subprocess.run(["docker", "logs", "--tail", "100", name], check=False)
+        raise
+    finally:
+        target.shutdown()
+        subprocess.run(["docker", "rm", "--force", name], check=False, stdout=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    main()

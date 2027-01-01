@@ -1,0 +1,92 @@
+name: upstream-check
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream release tag or full SHA (empty selects the latest stable release)
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      revision: ${{ steps.update.outputs.revision }}
+      pr: ${{ steps.update.outputs.pr }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Propose a pinned upstream revision
+        id: update
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_UPDATE_TOKEN || github.token }}
+          REQUESTED_REF: ${{ inputs.ref }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          candidate_ref="$REQUESTED_REF"
+          if [ -z "$candidate_ref" ]; then
+            candidate_ref="$(gh api repos/proofofbots/cloudflare-challenge-solver/releases/latest --jq .tag_name)"
+          fi
+          bash scripts/update-upstream.sh "$candidate_ref"
+          if git diff --cached --quiet; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          engine_revision="$(git -C third_party/cf-engine rev-parse HEAD)"
+          candidate_branch="chore/upstream-${engine_revision:0:12}"
+          pr="$(gh pr list --head "$candidate_branch" --json number --jq '.[0].number // empty')"
+          if [ -n "$pr" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            echo "revision=$(gh api "repos/$GH_REPO/pulls/$pr" --jq .head.sha)" >> "$GITHUB_OUTPUT"
+            echo "pr=$pr" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git switch -c "$candidate_branch"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "chore(upstream): update engine to ${engine_revision:0:12}"
+          git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$candidate_branch"
+          printf 'Pin the upstream solver to commit %s.\n\nThe updater changes only the submodule reference. Native wrapper and image validation runs explicitly in this workflow.\n' "$engine_revision" > /tmp/upstream-pr.md
+          pr="$(gh pr list --head "$candidate_branch" --json number --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            gh pr create --draft --base "$DEFAULT_BRANCH" --head "$candidate_branch" \
+              --title "chore(upstream): update engine to ${engine_revision:0:12}" --body-file /tmp/upstream-pr.md
+            pr="$(gh pr list --head "$candidate_branch" --json number --jq '.[0].number')"
+          fi
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+  validate:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    permissions:
+      contents: read
+      packages: write # Maximum permission of the called workflow; its publish job remains disabled.
+    uses: ./.github/workflows/image.yml
+    with:
+      ref: ${{ needs.prepare.outputs.revision }}
+  mark-ready:
+    needs: [prepare, validate]
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Mark validated update ready for review
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_UPDATE_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPDATE_PR: ${{ needs.prepare.outputs.pr }}
+        run: gh pr ready "$UPDATE_PR"
