@@ -4,6 +4,11 @@ on:
     branches: [main, 'feat/**', 'fix/**', 'chore/**']
     paths-ignore: ['docs/**', 'README.md']
   workflow_dispatch:
+    inputs:
+      version:
+        description: Optional version for build-only release verification; never publishes
+        type: string
+        default: ''
   workflow_call:
     inputs:
       ref:

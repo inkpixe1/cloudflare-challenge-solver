@@ -14,6 +14,8 @@ git push origin v1.2.1
 
 支持严格 SemVer 的 vX.Y.Z 及 vX.Y.Z-rc.1 等预发布。版本最多 64 个字符，不支持 +build 元数据；数字段及纯数字预发布标识不能有多余前导零。其他 v* 标签会在构建前失败。tag 提交必须已经合并 main。tag 的远程推送事件是创建新版本的唯一入口，日常构建和手动 image 均不发布。
 
+需要预先验证正式版的构建和离线归档路径时，可手动运行 image，填写不带 v 的 version。该入口只生成 CI artifacts，不会推送镜像、创建 Release 或维护 latest。
+
 ## 自动执行的步骤
 
 1. prepare 校验 tag、main 祖先关系、子模块与依赖锁，解析包装层和上游的完整提交。

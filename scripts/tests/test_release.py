@@ -88,6 +88,15 @@ class VersionPolicyTests(unittest.TestCase):
                 release.prepare("v1.2.1", "unused.json")
             api.assert_not_called()
 
+    def test_complete_published_release_skips_rebuilding(self):
+        meta = metadata()
+        assets = [{"name": name} for name in ("solver-amd64.tar.gz", "solver-arm64.tar.gz", "deployment.tar.gz", "release-manifest.json", "SHA256SUMS")]
+        existing = published(meta["tag"], assets=assets)
+        with tempfile.TemporaryDirectory() as directory, patch.object(release, "git", side_effect=[COMMIT, COMMIT, ENGINE, "1700000000"]), patch.object(release, "command"), patch.object(release, "repository", return_value=REPO), patch.object(release, "api", return_value=existing), patch.object(release, "release_manifest", return_value={**meta, "digest": DIGEST}), patch.object(release, "inspect_manifest", return_value=index()):
+            path = Path(directory) / "meta.json"
+            release.prepare(meta["tag"], path)
+            self.assertTrue(json.loads(path.read_text())["already_published"])
+
     def test_changed_public_version_is_rejected(self):
         expected = metadata()
         for field in ("tag", "version", "image", "wrapper_revision", "engine_revision"):
@@ -238,6 +247,18 @@ class PublicationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "differs"):
                     release.upload_assets(REPO, draft, [path])
                 command.assert_not_called()
+
+    def test_incomplete_draft_asset_is_removed_and_reuploaded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "SHA256SUMS"
+            path.write_text("expected")
+            draft = {"draft": True, "id": 1, "tag_name": "v1.2.1", "assets": [{"id": 99, "name": path.name, "state": "starter", "size": 0}]}
+            complete = {**draft, "assets": [{"name": path.name, "state": "uploaded", "size": 8, "digest": release.file_digest(path)}]}
+            with patch.object(release, "api", side_effect=[None, complete]) as api, patch.object(release, "command") as command:
+                release.upload_assets(REPO, draft, [path])
+                self.assertEqual(api.call_args_list[0].kwargs, {"method": "DELETE"})
+                self.assertTrue(api.call_args_list[0].args[0].endswith("/assets/99"))
+                command.assert_called_once_with("gh", "release", "upload", "v1.2.1", str(path), "--repo", REPO)
 
 
 if __name__ == "__main__":
