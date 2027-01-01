@@ -22,7 +22,6 @@ pub fn config() -> Config {
         keys: vec!["key-a".into(), "key-b".into()],
         dyno: "test".into(),
         workers: 1,
-        legacy_workers: 1,
         max_queue: 4,
         max_tasks: 20,
         queue_timeout: Duration::from_secs(2),
@@ -38,9 +37,6 @@ pub fn config() -> Config {
         default_proxy: None,
         warp_proxy: None,
         warp_check_url: "https://example.test/".into(),
-        legacy_url: None,
-        legacy_key: String::new(),
-        cloudflare_legacy: false,
     }
 }
 
@@ -81,17 +77,13 @@ impl SolverProvider for MockProvider {
 pub async fn app(
     config: Config,
     delay: Duration,
-    legacy: bool,
 ) -> (axum::Router, Arc<TaskService>, Arc<MockProvider>) {
     let provider = Arc::new(MockProvider {
         delay,
         jobs: Mutex::new(Vec::new()),
     });
     let slot = Arc::new(ProviderSlot::new(provider.clone(), config.workers));
-    let providers = Providers {
-        cloudflare: slot.clone(),
-        legacy: legacy.then_some(slot),
-    };
+    let providers = Providers { cloudflare: slot };
     let service = TaskService::new(Arc::new(config), providers);
     service.refresh_readiness().await;
     let router = solver_api::router(AppState {

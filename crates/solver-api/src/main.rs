@@ -14,7 +14,7 @@ async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                "warn,solver_api=info,provider_proofofbots=info,provider_legacy_http=info".into()
+                "warn,solver_api=info,provider_proofofbots=info".into()
             }),
         )
         .json()
@@ -55,7 +55,7 @@ async fn serve() -> Result<(), String> {
             );
         }
     }
-    let providers = Providers::from_config(&config)?;
+    let providers = Providers::from_config(&config);
     let engine = if let Some(path) = &config.engine_metadata {
         let bytes = tokio::fs::read(path)
             .await

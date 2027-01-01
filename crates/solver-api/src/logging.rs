@@ -4,8 +4,6 @@ pub(crate) fn task_type(kind: SolveKind) -> &'static str {
     match kind {
         SolveKind::Turnstile => "turnstile",
         SolveKind::CfClearance => "cf_clearance",
-        SolveKind::RecaptchaV3 => "recaptcha_v3",
-        SolveKind::RecaptchaEnterpriseV3 => "recaptcha_enterprise_v3",
     }
 }
 
@@ -13,8 +11,6 @@ pub(crate) fn route(path: &str) -> &'static str {
     match path {
         "/turnstile" => "/turnstile",
         "/cf_clearance" => "/cf_clearance",
-        "/recaptcha_v3" => "/recaptcha_v3",
-        "/recaptcha_enterprise_v3" => "/recaptcha_enterprise_v3",
         "/result" => "/result",
         "/health" => "/health",
         "/ready" => "/ready",

@@ -121,7 +121,7 @@ impl TaskService {
             task_id = %id,
             task_type = logging::task_type(job.kind),
             target_origin = %logging::target_origin(&job.url),
-            provider = provider.as_ref().map(|slot| slot.provider.id()).unwrap_or("unconfigured"),
+            provider = provider.provider.id(),
             proxy_source,
             timeout_ms = job.execution_budget.as_millis() as u64,
         );
@@ -186,10 +186,7 @@ impl TaskService {
         pending: OwnedSemaphorePermit,
     ) {
         let admission_deadline = created + self.config.queue_timeout;
-        let Some(slot) = self.providers.for_kind(job.kind) else {
-            self.finish(id, Err(ProviderError::new(ErrorKind::Unsupported)));
-            return;
-        };
+        let slot = self.providers.for_kind(job.kind);
         let admission = async {
             if !job.probe_proxy
                 && self.config.warp_proxy.is_some()
@@ -277,7 +274,7 @@ impl TaskService {
             _ = sleep_until(deadline) => {
                 self.finish(id, Err(ProviderError::new(ErrorKind::ExecutionTimeout)));
                 cancellation.cancel();
-                // CLI reaps its process; legacy drains its remote task while keeping both permits.
+                // Reap the CLI process before releasing either permit.
                 let _ = solve.await;
             },
             outcome = &mut solve => {
@@ -474,7 +471,7 @@ impl TaskService {
             {
                 tracing::warn!(
                     event = "shutdown_incomplete",
-                    "shutdown deadline reached; remote legacy tasks may still be draining"
+                    "shutdown deadline reached while waiting for task cleanup"
                 );
                 return;
             }

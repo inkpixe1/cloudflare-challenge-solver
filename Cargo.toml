@@ -3,7 +3,6 @@ resolver = "2"
 members = [
     "crates/solver-contract",
     "crates/provider-proofofbots",
-    "crates/provider-legacy-http",
     "crates/solver-api",
 ]
 exclude = ["third_party/cf-engine", "cloudflare-challenge-solver"]
@@ -34,7 +33,6 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 solver-contract = { path = "crates/solver-contract" }
 provider-proofofbots = { path = "crates/provider-proofofbots" }
-provider-legacy-http = { path = "crates/provider-legacy-http" }
 
 [profile.release]
 strip = true

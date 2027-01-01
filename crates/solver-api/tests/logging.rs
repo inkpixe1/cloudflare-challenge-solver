@@ -98,7 +98,7 @@ async fn lifecycle_logs_are_correlated_bounded_and_redacted() {
     let logs = Logs::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
-        .with_env_filter("solver_api=debug,provider_proofofbots=debug,provider_legacy_http=debug")
+        .with_env_filter("solver_api=debug,provider_proofofbots=debug")
         .json()
         .with_writer(move || writer.clone())
         .finish();
@@ -106,7 +106,7 @@ async fn lifecycle_logs_are_correlated_bounded_and_redacted() {
 
     let mut settings = config();
     settings.default_proxy = Some("http://proxy-user:private-proxy@proxy.test:8080".into());
-    let (router, service, _) = app(settings, Duration::from_millis(10), false).await;
+    let (router, service, _) = app(settings, Duration::from_millis(10)).await;
     service.refresh_readiness().await;
     service.refresh_readiness().await;
     assert_eq!(
@@ -172,15 +172,15 @@ async fn lifecycle_logs_are_correlated_bounded_and_redacted() {
         "key-a",
     )
     .await;
-    let (_, unsupported, _) = request(
+    let (status, removed, _) = request(
         &router,
         "/recaptcha_v3",
         json!({"url":"https://one.test","sitekey":"fixture"}),
         "key-a",
     )
     .await;
-    let unsupported_id = unsupported["taskId"].as_str().unwrap();
-    assert_eq!(result(&router, unsupported_id).await["errorId"], 1);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(removed.get("taskId").is_none());
     request(&router, "/health", Value::Null, "key-a").await;
     request(&router, "/ready", Value::Null, "key-a").await;
     service.shutdown().await;
@@ -189,7 +189,7 @@ async fn lifecycle_logs_are_correlated_bounded_and_redacted() {
     settings.max_queue = 1;
     settings.queue_timeout = Duration::from_millis(80);
     settings.default_timeout = Duration::from_secs(2);
-    let (busy_router, busy_service, provider) = app(settings, Duration::from_secs(10), false).await;
+    let (busy_router, busy_service, provider) = app(settings, Duration::from_secs(10)).await;
     let body = json!({"url":"https://busy.test/"});
     let (_, running, _) = request(&busy_router, "/cf_clearance", body.clone(), "key-a").await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -257,7 +257,6 @@ async fn lifecycle_logs_are_correlated_bounded_and_redacted() {
         assert_eq!(fields["provider_elapsed_ms"], 1234);
     }
     for (id, phase, error_kind) in [
-        (unsupported_id, "admission", "Unsupported"),
         (queued_id, "admission", "NoSlot"),
         (running_id, "execution", "ExecutionTimeout"),
     ] {

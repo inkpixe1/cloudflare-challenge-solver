@@ -198,7 +198,7 @@ def alias(image, tag, digest):
 
 def deployment(meta, destination):
     require_hosted_runner()
-    files = {name: (ROOT / name).read_bytes() for name in ("compose.yaml", "compose.compat.yaml", "LICENSE")}
+    files = {name: (ROOT / name).read_bytes() for name in ("compose.yaml", "LICENSE")}
     env = (ROOT / ".env.example").read_text()
     env = re.sub(r"(?m)^SOLVER_IMAGE=.*$", "SOLVER_IMAGE=" + meta["image"] + ":" + meta["tag"], env)
     files[".env.example"] = env.encode()

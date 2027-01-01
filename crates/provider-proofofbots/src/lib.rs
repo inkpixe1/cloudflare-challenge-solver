@@ -149,9 +149,6 @@ impl SolverProvider for CliProvider {
         job: &SolveJob,
         context: ExecutionContext,
     ) -> Result<SolveResult, ProviderError> {
-        if !self.supports(job.kind) {
-            return Err(ProviderError::new(ErrorKind::Unsupported));
-        }
         if context.cancellation.is_cancelled() {
             return Err(ProviderError::new(ErrorKind::Cancelled));
         }

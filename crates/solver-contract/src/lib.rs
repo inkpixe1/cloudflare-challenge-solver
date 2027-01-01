@@ -14,17 +14,10 @@ pub const MAX_RESULT_BYTES: usize = 64 * 1024;
 pub enum SolveKind {
     Turnstile,
     CfClearance,
-    RecaptchaV3,
-    RecaptchaEnterpriseV3,
 }
 
 impl SolveKind {
-    pub const ALL: [Self; 4] = [
-        Self::Turnstile,
-        Self::CfClearance,
-        Self::RecaptchaV3,
-        Self::RecaptchaEnterpriseV3,
-    ];
+    pub const ALL: [Self; 2] = [Self::Turnstile, Self::CfClearance];
 
     pub fn requires_token(self) -> bool {
         self != Self::CfClearance
@@ -105,7 +98,6 @@ pub enum ErrorKind {
     Cancelled,
     Crashed,
     InvalidOutput,
-    Unsupported,
     NoSlot,
 }
 
@@ -126,9 +118,6 @@ impl ProviderError {
             ErrorKind::Cancelled => "solver task was cancelled",
             ErrorKind::Crashed => "solver process exited unexpectedly",
             ErrorKind::InvalidOutput => "solver returned an invalid or oversized result",
-            ErrorKind::Unsupported => {
-                "this deployment has no provider configured for this task type"
-            }
             ErrorKind::NoSlot => "no free slot before queue timeout",
         };
         Self { kind, message }
@@ -156,14 +145,9 @@ impl std::error::Error for ProviderError {}
 pub trait SolverProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn supports(&self, kind: SolveKind) -> bool;
-    /// False after an unconfirmed remote task has quarantined a provider.
-    fn available(&self) -> bool {
-        true
-    }
     /// Called by a background readiness monitor, never by a public health probe.
     async fn check_ready(&self) -> bool;
     /// Must observe cancellation/deadline and reclaim owned resources before returning.
-    /// Remote providers may drain after the public deadline while retaining a slot.
     async fn solve(
         &self,
         job: &SolveJob,

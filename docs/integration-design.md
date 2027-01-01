@@ -1,6 +1,6 @@
 # 上游引用、兼容 API 与 Docker 交付设计
 
-设计日期：2027-01-01。本文保留实施前的设计与基线，便于核对取舍；当前实现、部署方式和验证范围见 README.md、docs/api.md 与 docs/operations.md。
+设计日期：2027-01-01。本文记录架构设计与基线，API 范围已按当前上游能力收敛；具体实现、部署方式和验证范围见 README.md、docs/api.md 与 docs/operations.md。
 
 ## 1. 结论与范围
 
@@ -15,14 +15,7 @@
 
 上游 CLI 本身仍是外部契约，不能承诺任意上游版本无条件兼容。破坏性升级只允许影响对应适配器及其测试，不能把变化传播到 HTTP DTO 和任务层。
 
-“与参考项目相同 API”分为两个交付范围：
-
-| 交付方式 | Cloudflare 两类任务 | reCAPTCHA v3 两类任务 | 定位 |
-| --- | --- | --- | --- |
-| core 单镜像 | 使用本次引用的上游 | 端点存在，返回明确的未配置能力错误 | 仅需要 Cloudflare 的部署 |
-| compat Compose 套件 | 使用同一个 core 镜像及上游 | 经独立 HTTP provider 调用参考服务 | 完整替换参考项目时的验收及部署方式 |
-
-建议把 compat 作为“完整 API 兼容”的交付目标，同时保留轻量的 core 镜像。仅部署新上游无法承诺 reCAPTCHA 求解能力相同；不能以空 token 或通用失败掩盖这个差异。实际 token、cookie、成功率与延迟也不能作为两个不同引擎逐字相同的承诺。
+本项目仅提供上游支持的 Turnstile 和 cf_clearance 两类求解任务，并保留参考项目的异步提交、轮询与响应格式。reCAPTCHA v3 两个接口已移除，鉴权通过后返回 HTTP 404；不再接入旧服务后端。实际 token、cookie、成功率与延迟不能作为两个不同引擎逐字相同的承诺。
 
 ## 2. 已核实的项目基线
 
@@ -65,20 +58,17 @@ flowchart TD
     Tasks --> Scheduler[有界队列 / 并发 / 超时]
     Scheduler --> Contract[自有 SolverProvider 契约]
     Contract --> CF[ProofofbotsCliProvider]
-    Contract --> Legacy[LegacyHttpProvider 可选]
     CF --> Child[每任务独立 cf-solve 进程]
     Child --> Upstream[只读固定版本的上游引擎]
-    Legacy --> Old[参考服务独立容器]
     Child -.-> Egress[默认代理或用户提供的 WARP 代理]
 ~~~
 
 | 模块 | 拥有的职责 | 允许依赖 |
 | --- | --- | --- |
-| compat API | 路径、方法、鉴权、参数合并、旧 JSON 与 HTTP 状态码 | 自有领域模型和任务服务 |
+| HTTP API | 路径、方法、鉴权、参数合并、旧 JSON 与 HTTP 状态码 | 自有领域模型和任务服务 |
 | TaskService | taskId、owner、状态转换、TTL、查询 | Provider 接口、调度接口、存储接口 |
 | Scheduler | 有界入队、公平调度、队列超时、执行截止时间、关闭排空 | 自有模型及 Provider 接口 |
 | ProofofbotsCliProvider | 参数生成、进程生命周期、输出解析、上游结果归一化 | 标准进程 API、自有契约 |
-| LegacyHttpProvider | 旧服务提交与轮询，转换为自有结果 | 自有契约、HTTP 客户端 |
 | third_party/cf-engine | 原样保存上游 Git 内容 | 上游自己的依赖和锁文件 |
 
 上游不应知道 API_KEY、taskId、旧接口路径、队列或 Redis。HTTP handler 也不应知道上游的 --sitekey、--json 或具体 JSON 字段名。
@@ -96,8 +86,7 @@ flowchart TD
 ├── crates/
 │   ├── solver-contract/       # 自有 Job、Result、Error、Provider 接口
 │   ├── solver-api/            # HTTP、任务服务、调度与入口
-│   ├── provider-proofofbots/  # CLI 进程适配器
-│   └── provider-legacy-http/  # 可选的参考服务 HTTP 适配器
+│   └── provider-proofofbots/  # CLI 进程适配器
 ├── third_party/
 │   └── cf-engine/            # Git submodule；保留上游 Cargo.lock
 ├── upstream/
@@ -109,7 +98,6 @@ flowchart TD
 ├── docker/
 │   └── Dockerfile            # 包装层、上游各自独立构建阶段
 ├── compose.yaml              # core 预构建镜像
-├── compose.compat.yaml       # 增加参考服务；只经内部网络访问
 ├── .env.example
 ├── .github/workflows/
 │   ├── verify.yml
@@ -151,14 +139,12 @@ gitlink 是源码版本的唯一权威记录。engine.toml 不再重复保存第
 
 ## 5. 对外 API 兼容契约
 
-以参考项目上述固定提交作为 v1 契约基线。OpenAPI 文档、样例和兼容测试放在本项目；运行镜像不需要挂载参考项目源码。
+以上游支持的两类求解任务为范围，采用参考项目上述固定提交的异步 API 格式作为契约基线。OpenAPI 文档、样例和兼容测试放在本项目；运行镜像不需要挂载参考项目源码。
 
 | 端点 | 方法 | 对外行为 | 默认 provider |
 | --- | --- | --- | --- |
 | /turnstile | GET、POST | 提交后立即返回 errorId=0、taskId | proofofbots-cli |
 | /cf_clearance | GET、POST | 同上 | proofofbots-cli |
-| /recaptcha_v3 | GET、POST | 同上，经典版 v3 | legacy-http，compat 部署启用 |
-| /recaptcha_enterprise_v3 | GET、POST | 同上，Enterprise v3 | legacy-http，compat 部署启用 |
 | /result | GET、POST | processing、ready 或兼容错误体 | 本项目 TaskStore |
 | /health | GET、POST | 保留 status、dyno、capacity、available、active | 本项目运行状态 |
 
@@ -169,7 +155,7 @@ gitlink 是源码版本的唯一权威记录。engine.toml 不再重复保存第
 - 保留 url、sitekey、action、cdata、proxy、timeout、id 的字段名。
 - GET 读取 query；POST 逐字段优先读取 JSON body，字段不存在时回退 query。未知业务字段忽略。
 - query 同名参数取第一个；timeout 同时支持 JSON 数字和字符串形式。
-- url 限 http/https；Turnstile、reCAPTCHA 的 sitekey 必填；reCAPTCHA action 保留参考项目允许的字符集合。
+- url 限 http/https；Turnstile 的 sitekey 必填，action 与 cdata 按需传递给上游。
 - 请求 timeout 以秒为单位，合法整数 clamp 到 10–180；缺省或无法解析时用服务端 timeOut，单位仍为毫秒，默认 29000。
 - API_KEY 支持逗号分隔多 key；为空时保留开放接口行为。鉴权选择顺序按源码保留：X-API-Key → Authorization: Bearer → query.api_key。优先凭据无效时，不改用更低优先级的有效凭据。
 - /health 公开，认证失败 HTTP 401；保留 WWW-Authenticate 和 X-Dyno。key 轮换支持新旧 key 并存，每个 key 的任务仍隔离，不自动合并身份。
@@ -222,7 +208,7 @@ elapsed_time 以秒返回，精度与参考保持到小数两位；正常上游�
 | 求解失败、执行超时、引擎崩溃、输出无法解析 | 200 | ERROR_CAPTCHA_UNSOLVABLE |
 | 未知路径或不支持的方法 | 404 | ERROR_WRONG_PAGEURL |
 
-core 模式仍注册两个 reCAPTCHA 路径，完成参数校验后返回 taskId；任务终结为 ERROR_CAPTCHA_UNSOLVABLE，description 明确说明该部署未配置 reCAPTCHA provider。/capabilities 显示不支持，core 文档也不宣称完整能力兼容。compat 模式配置 legacy-http 后，按旧 API 完成真实提交与轮询。
+两个 reCAPTCHA 路径均不注册，鉴权通过后返回 HTTP 404，不分配 taskId。/capabilities 的 tasks 仅列出 turnstile 和 cf_clearance。
 
 队列已满等新增保护条件不伪装为求解失败：以同一个 ERROR_NO_SLOT_AVAILABLE 表达。正常可接收的任务仍立即返回 taskId；完全耗尽有界任务存储时，提交直接返回该兼容错误体，记录这是相对于旧实现的过载保护扩展。
 
@@ -232,7 +218,7 @@ core 模式仍注册两个 reCAPTCHA 路径，完成参数校验后返回 taskId
 
 ~~~text
 SolveJob {
-  kind: Turnstile | Clearance | RecaptchaV3 | RecaptchaEnterpriseV3
+  kind: Turnstile | CfClearance
   url, sitekey?, action?, cdata?
   resolved_proxy?
   execution_budget
@@ -247,7 +233,7 @@ SolveResult {
 
 ProviderError {
   kind: InvalidInput | ProxyUnavailable | Unsolvable |
-        ExecutionTimeout | Crashed | InvalidOutput | Unsupported
+        ExecutionTimeout | Crashed | InvalidOutput
   public_message
   internal_diagnostic
 }
@@ -325,13 +311,13 @@ stateDiagram-v2
 4. 获得全局及 provider 许可，开始执行预算并启动 provider；调度器不持有 TaskStore 锁等待网络或子进程。
 5. 任务只允许一次进入 Ready/Failed；成功和失败结果都可重复查询，直到过期。
 
-调度时同时检查全局和 provider 容量；某个后端没有可用名额时，继续调度其他可运行的 provider，避免 reCAPTCHA 后端排队拖住 Cloudflare 任务。兼容字段 active 始终按实际持有的全局许可计数。
+调度时检查全局和 CLI provider 容量；兼容字段 active 始终按实际持有的全局许可计数。
 
 首版参数建议如下，资源相关值均需要云端压测校准：
 
 | 配置 | 初值及语义 |
 | --- | --- |
-| SOLVER_WORKERS | 2；全局执行并发，所有 provider 均计入 |
+| SOLVER_WORKERS | 2；Cloudflare 求解任务的全局执行并发 |
 | MAX_QUEUE | 32；覆盖已接受但尚未运行的任务，包含 preflight 等待，防止前置阶段绕过限流 |
 | MAX_TASKS | 10000；任务表总量上限，提交时原子判断 |
 | QUEUE_TIMEOUT_MS | 20000；排队预算，不算入执行预算 |
@@ -348,9 +334,9 @@ API_KEY 不同的任务不可互查。参考源码在关闭鉴权时仍用已提
 
 /health 的 capacity 是调度器配置的全局运行许可数，active 是已占用许可数，available = capacity - active。队列等待不计 active；满载时 available=0 仍然健康。不同 provider 的额外并发限制通过 /capabilities 或监控体现，不伪装成真实浏览器数量。
 
-API 进程正常但引擎缺失、校验失败或所需 provider 未就绪时，/ready 返回 503。容器 healthcheck 用这一检查；/health 保留旧健康响应外形。core 的就绪要求是 Cloudflare provider；compat 的就绪还要求两个 reCAPTCHA 能力路由有效。
+API 进程正常但引擎缺失、校验失败或所需 provider 未就绪时，/ready 返回 503。容器 healthcheck 用这一检查；/health 保留旧健康响应外形。就绪要求是 CLI provider 可用，以及启用的外部 WARP 代理就绪。
 
-## 8. 代理、WARP 与可选参考服务
+## 8. 代理与 WARP
 
 ### 8.1 出口统一解析
 
@@ -363,22 +349,6 @@ API 进程正常但引擎缺失、校验失败或所需 provider 未就绪时，
 若某一兼容类型不能被上游正常消费，在独立的代理桥/出口模块中转换为上游支持的代理协议，优先使用成熟库，不修改上游。兼容发布必须补齐相关类型或明确降级范围；尤其不能把 HTTPS 代理静默当 HTTP 代理，也不能默认关闭证书校验。
 
 WARP 代理由用户在项目之外自行部署和维护，本项目只保留 WARP=0/1 开关与 WARP_PROXY_URL 接入。WARP=1 时必须显式提供从求解容器可达的代理地址；缺失、空白或非法地址拒绝启动。WARP=0 时忽略该地址。Compose 使用普通 core 配置，不创建出口服务、注册账号或管理代理状态；镜像工作流仅构建和发布主服务。
-
-### 8.2 reCAPTCHA 能力补齐
-
-LegacyHttpProvider 仅通过参考服务已有的提交与 /result 接口工作：
-
-1. 本项目生成对外 taskId，旧服务返回的 taskId 只作内部映射。
-2. 用独立的 LEGACY_API_KEY 访问后端，不把调用者的 API_KEY 当作后端凭据。
-3. 将两个 reCAPTCHA 路径、url、sitekey、action、预算和已解析出口转交后端，定时轮询并归一化结果。
-4. 参考服务只绑定 Compose 内网，不暴露宿主机端口；镜像按已验收摘要固定，不使用 latest。
-5. 参考服务自身关闭隐式 WARP/默认代理，或明确配置为与网关一致的出口，避免两层配置竞争。端口、密钥、资源及卷分别配置。
-
-第一版不对 Cloudflare 任务启用自动回退到旧浏览器引擎，否则失败重试会改变资源、耗时甚至出口行为。以后如需要回退，必须作为明确的 provider 路由策略配置，并在任务开始时固定所用策略及出口。
-
-确实依赖旧浏览器完整 cookie jar 或跨域行为的部署，可以事先将对应任务种类显式路由到 legacy-http；这与失败后自动换引擎不同。若要求所有 Cloudflare 任务必须使用新上游，就必须接受并验证其现有行为边界，不能同时承诺每一种浏览器行为完全等价。
-
-参考服务没有公开的任务取消接口。网关超时或关闭后，后端任务可能继续运行到自身终结：LegacyHttpProvider 需保留影子运行记录及后端配额，继续有限轮询并回收；无法确认状态时应限制或暂停向该后端放量。不能宣称杀掉本地轮询 future 就释放了旧服务的实际资源。core 的子进程强制终止保证不直接适用于这个 HTTP provider。
 
 ## 9. Docker 镜像与部署
 
@@ -403,7 +373,7 @@ engine-builder 必须保留并执行上游自己的 build.rs 和构建环境；�
 ### 9.2 运行约定
 
 - 容器入口直接 exec solver-api，由它管理子进程；Compose 开启 init，协助信号转发和僵尸进程回收。
-- core 不依赖显示服务器、CHROME_BIN 或 /dev/shm 的 Chrome 调优。compat 的参考服务保留其自身镜像所需的配置。
+- 服务不依赖显示服务器、CHROME_BIN 或 /dev/shm 的 Chrome 调优。
 - 非 root 用户、只读根文件系统、可写 /tmp；实际读写需求在远程容器验证后固定。
 - 内存、CPU、PID 限制根据两种架构的峰值测量设置。规划时可用“API 基线 + 并发 × 单任务峰值 + 余量”，不能把 CF_HEAP_MB 当成 RSS 上界。
 - 运行时不安装依赖、不从 GitHub 拉源码、不更新引擎。更新镜像是唯一默认升级方式。
@@ -440,8 +410,7 @@ services:
 | WARP_PROXY_URL | 用户自行提供；WARP=1 时必填，WARP=0 时忽略 |
 | SOLVER_WORKERS | 新的全局并发配置，优先于旧容量别名 |
 | MAX_BROWSERS / BROWSERS、TABS | 只有显式配置旧变量时，按参考解析及 clamp 规则计算乘积，作为并发别名；不再代表真实浏览器数量 |
-| HEADLESS、CHROME_BIN 等浏览器变量 | 对 core 无效，给出一次明确提示；仅在旧服务容器继续生效 |
-| LEGACY_API_URL、LEGACY_API_KEY | 可选 HTTP provider 独立配置 |
+| HEADLESS、CHROME_BIN 等浏览器变量 | 对本服务无效，给出一次明确提示 |
 | ENGINE_BIN | 固定引擎路径；部署者可配置，不能由 HTTP 请求覆盖 |
 
 未设置任何容量变量时，新服务初始默认 SOLVER_WORKERS=2；不照搬旧镜像缺省的 8 个浏览器标签页名额。这是可见的资源默认值差异，需在迁移文档说明，不能宣称在未压测前拥有相同吞吐。
@@ -503,7 +472,7 @@ OCI labels、/version 和 CI summary 同时记录 wrapper revision、完整 engi
 | 进程生命周期 | 长时间无输出、大量 stdout/stderr、挂起、异常退出、SIGTERM | 有界内存，许可最终回收，无残留子进程 |
 | 出口 | 默认代理、客户端覆盖、各协议与鉴权、坏代理、WARP 不可用 | 出口一致，行为与文档匹配，失败不静默直连 |
 | 受控功能 | 自有 Turnstile 的不同配置、action/cdata、整页挑战、无挑战页面、实际业务所需跳转 | token 经自有校验端验证；clearance 用同出口和 UA 实际重放验证 |
-| compat 套件 | 两个 reCAPTCHA 端点、后端认证/故障/超时、内部 ID 映射 | 外部客户端不需要更换路径或响应解析 |
+| API 范围 | 已移除接口的 GET/POST 请求、能力列表 | 鉴权通过后返回 404、不分配 taskId；能力列表仅包含两类 Cloudflare 任务 |
 | 镜像 | 两架构运行、动态库、只读文件系统、非 root、停止回收 | 每个架构独立通过；manifest 指向正确架构产物 |
 | 升级/回滚 | 两个固定上游版本的适配样本和镜像切换 | wrapper API 契约不变，旧镜像可恢复 |
 
@@ -518,10 +487,10 @@ API 兼容测试使用同一组 fixture/mock 让两套接口产生确定结果�
 | 1. 固定边界 | 规范 submodule、双锁文件、solver-contract、兼容 API 文档与确定性样本 | 上游零修改；不需要求解引擎即可验证接口边界 |
 | 2. 完成 core | API、内存任务表、有界调度、CLI provider、鉴权/TTL/超时/回收 | Cloudflare 两个端点的接口及引擎验证通过 |
 | 3. 完成交付 | 多阶段 Dockerfile、仅拉镜像的 Compose、两架构远程 CI、版本元数据 | 可通过同一镜像直接部署并可定位双 revision |
-| 4. 完整兼容 | LegacyHttpProvider、compat 部署叠加、外部 WARP 代理接入、出口协议验证 | 完整 API 范围及明确支持的代理能力验收通过 |
+| 4. 验证出口 | 外部 WARP 代理接入、出口协议验证 | 明确支持的代理能力验收通过 |
 | 5. 简化维护 | 定时上游候选 PR、升级摘要、兼容回归、回滚文档 | 完成一次真实的升级与回滚演练 |
 
-单独发布 core 可以先交付，但只有阶段 4 验收通过的 compat 套件可以标为“完整兼容参考服务”。Redis、分布式调度、常驻引擎 worker、多次自动回退均不进入首版必需范围。
+交付范围限定为上游支持的两类 Cloudflare 任务，不宣称完整覆盖参考服务。Redis、分布式调度、常驻引擎 worker、多次自动回退均不进入首版必需范围。
 
 ## 14. 主要取舍与后续演进
 
@@ -530,7 +499,7 @@ API 兼容测试使用同一组 fixture/mock 让两套接口产生确定结果�
 | 每任务启动 V8 进程有启动及内存成本 | 换取清晰的故障与升级边界，先测量 | 有可复现瓶颈后增加常驻 worker 或独立 RPC provider，保持领域契约不变 |
 | 同容器内 OOM 仍可能影响 API 进程 | 保守并发、结果及输出限额、预留内存；不把进程隔离说成完整资源隔离 | 需要更强故障隔离时把引擎放入有独立资源限制的 worker 容器 |
 | 上游 JSON/flags 并非版本化的服务协议 | 锁 SHA、保留样本、关键字段严格检查 | 上游提供稳定服务协议后新增适配器 |
-| reCAPTCHA 不由新上游实现 | 用独立旧服务 provider 补齐 | 有明确替代引擎需求再增加 provider |
+| reCAPTCHA 不由上游实现 | 移除对应 API，返回 404 | 上游提供正式支持且有明确需求时再评估 |
 | cookie 仅原始 host，domain/path 信息不完整 | 如实呈现及声明范围，验证业务跳转 | 上游正式补齐导出能力或需要另一 provider |
 | Linux 的 V8/ICU 链接与原生依赖 | 上游独立原样构建，两架构 CI 验证 | 升级导致构建失败时更新构建配方或反馈上游，不在 API 层打补丁 |
 | 内存任务重启丢失 | 与参考模式相同并明确说明 | 确需多实例或持久任务时引入共享存储与租约 |

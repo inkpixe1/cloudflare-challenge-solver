@@ -7,7 +7,6 @@ pub struct Config {
     pub keys: Vec<String>,
     pub dyno: String,
     pub workers: usize,
-    pub legacy_workers: usize,
     pub max_queue: usize,
     pub max_tasks: usize,
     pub queue_timeout: Duration,
@@ -23,9 +22,6 @@ pub struct Config {
     pub default_proxy: Option<String>,
     pub warp_proxy: Option<String>,
     pub warp_check_url: String,
-    pub legacy_url: Option<Url>,
-    pub legacy_key: String,
-    pub cloudflare_legacy: bool,
 }
 
 impl Config {
@@ -68,36 +64,6 @@ impl Config {
         let default_proxy = optional("DEFAULT_PROXY")
             .map(|v| normalize_proxy(&v))
             .transpose()?;
-        let legacy_url = optional("LEGACY_API_URL")
-            .map(|value| {
-                let mut url = valid_url(&value)?;
-                if !url.username().is_empty()
-                    || url.password().is_some()
-                    || url.query().is_some()
-                    || url.fragment().is_some()
-                {
-                    return Err(
-                        "LEGACY_API_URL must not contain credentials, query or fragment"
-                            .to_string(),
-                    );
-                }
-                if !url.path().ends_with('/') {
-                    url.set_path(&format!("{}/", url.path()));
-                }
-                Ok(url)
-            })
-            .transpose()?;
-        let cloudflare_legacy = match env::var("CLOUDFLARE_PROVIDER")
-            .as_deref()
-            .unwrap_or("proofofbots-cli")
-        {
-            "proofofbots-cli" => false,
-            "legacy-http" if legacy_url.is_some() => true,
-            _ => return Err(
-                "CLOUDFLARE_PROVIDER must be proofofbots-cli, or legacy-http with LEGACY_API_URL"
-                    .into(),
-            ),
-        };
         let engine_bin =
             PathBuf::from(env::var("ENGINE_BIN").unwrap_or_else(|_| "/app/bin/cf-solve".into()));
         if !engine_bin.is_absolute() {
@@ -133,7 +99,6 @@ impl Config {
                 .filter(|c| c.is_ascii() && !c.is_control())
                 .collect(),
             workers,
-            legacy_workers: number("LEGACY_WORKERS", workers, 1, 800)?,
             max_queue,
             max_tasks,
             queue_timeout: queue,
@@ -158,9 +123,6 @@ impl Config {
             default_proxy,
             warp_proxy,
             warp_check_url,
-            legacy_url,
-            legacy_key: env::var("LEGACY_API_KEY").unwrap_or_default(),
-            cloudflare_legacy,
         })
     }
 }

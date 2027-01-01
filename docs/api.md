@@ -29,19 +29,19 @@ GET 使用 query，POST 使用 JSON。POST 按字段优先使用 body，缺省�
 | 参数 | 含义 |
 | --- | --- |
 | url | 必填，绝对 http/https URL |
-| sitekey | token 类任务必填；reCAPTCHA 为 1–128 个字母、数字、横线或下划线 |
-| action | 可选；reCAPTCHA 只允许字母、数字、下划线、斜线 |
+| sitekey | Turnstile 任务必填；cf_clearance 不需要 |
+| action | 可选，Turnstile action |
 | cdata | 可选，Turnstile cData |
 | proxy | 可选，客户端显式出口优先于 WARP 和 DEFAULT_PROXY |
 | timeout | 可选，秒，整数 clamp 到 10–180；无法解析时用 timeOut |
 
-路径：/turnstile、/cf_clearance、/recaptcha_v3、/recaptcha_enterprise_v3。均支持 GET/POST。成功提交立即返回 HTTP 200：
+路径：/turnstile、/cf_clearance。均支持 GET/POST。成功提交立即返回 HTTP 200：
 
 ~~~json
 {"errorId":0,"taskId":"b4a46b7d132e402c89ac3c911e3b9a21"}
 ~~~
 
-core 没有 reCAPTCHA provider 时仍按异步流程返回 taskId，最终错误明确说明能力未配置。是否可用应查看 /capabilities。
+仅支持上述两类求解任务。/recaptcha_v3 和 /recaptcha_enterprise_v3 已移除，鉴权通过后返回 HTTP 404，不分配 taskId。/capabilities 的 tasks 仅包含 turnstile 和 cf_clearance。
 
 代理接受 http、https、socks4、socks4a、socks5、socks5h，可带 URL 编码凭据；不写协议时按 http，socks 别名按 socks5。保留 host:port:user:pass 旧式简写，推荐统一为 http://user:pass@host:port。HTTPS 代理严格校验证书，不继承旧的 PROXY_TLS_INSECURE 开关。协议支持列表表示解析与转交能力，部署代理的实际兼容性需在自己的网络验证。
 
@@ -96,9 +96,9 @@ elapsed_time 为求解耗时秒数，四舍五入到两位；不包含排队。�
 | ERROR_WRONG_CAPTCHA_ID | 200 | 缺失、越权、不存在或过期的 taskId |
 | ERROR_NO_SLOT_AVAILABLE | 200 | 队列/存储已满、排队超时或服务正在关闭 |
 | ERROR_PROXY_UNREACHABLE | 200 | 客户端指定代理的预检失败，或启用的 WARP 不可用 |
-| ERROR_CAPTCHA_UNSOLVABLE | 200 | 失败、执行超时、崩溃、无效输出或能力未配置 |
+| ERROR_CAPTCHA_UNSOLVABLE | 200 | 失败、执行超时、崩溃或无效输出 |
 
-预检与执行共享的接入队列有上限。超过 10 MiB 的 POST body 返回 HTTP 413，读取超过 15 秒返回 408；同样使用上述 JSON 错误外形。不会对客户端回显上游 stderr、带密码代理串或原始后端错误。
+预检与执行共享的接入队列有上限。超过 10 MiB 的 POST body 返回 HTTP 413，读取超过 15 秒返回 408；同样使用上述 JSON 错误外形。不会对客户端回显上游 stderr、带密码代理串或原始引擎错误。
 
 ## 健康和扩展接口
 

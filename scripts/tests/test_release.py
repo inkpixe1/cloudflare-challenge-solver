@@ -261,6 +261,9 @@ class PublicationTests(unittest.TestCase):
                 checksum, name = line.split("  ", 1)
                 self.assertEqual(hashlib.sha256((output / name).read_bytes()).hexdigest(), checksum)
             with tarfile.open(output / "deployment.tar.gz", "r:gz") as archive:
+                self.assertEqual(set(archive.getnames()), {
+                    "compose.yaml", "LICENSE", ".env.example", "openapi.json", "README.md",
+                })
                 env = archive.extractfile(".env.example").read().decode()
                 self.assertIn("SOLVER_IMAGE=" + IMAGE + ":v1.3.0-rc.1", env)
                 self.assertEqual(json.load(archive.extractfile("openapi.json"))["info"]["version"], "1.3.0-rc.1")

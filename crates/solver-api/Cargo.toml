@@ -8,7 +8,6 @@ rust-version.workspace = true
 [dependencies]
 solver-contract.workspace = true
 provider-proofofbots.workspace = true
-provider-legacy-http.workspace = true
 axum.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true

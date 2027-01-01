@@ -48,10 +48,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
     );
     async move {
         let started = tokio::time::Instant::now();
-        if matches!(
-            route,
-            "/turnstile" | "/cf_clearance" | "/recaptcha_v3" | "/recaptcha_enterprise_v3"
-        ) {
+        if matches!(route, "/turnstile" | "/cf_clearance") {
             tracing::info!(event = "request_received", "task request received");
         } else {
             tracing::debug!(event = "request_received", "request received");
@@ -146,15 +143,13 @@ async fn dispatch(state: AppState, request: Request) -> Response {
                 let name = match kind {
                     SolveKind::Turnstile => "turnstile",
                     SolveKind::CfClearance => "cf_clearance",
-                    SolveKind::RecaptchaV3 => "recaptcha_v3",
-                    SolveKind::RecaptchaEnterpriseV3 => "recaptcha_enterprise_v3",
                 };
                 capabilities.insert(
                     name.into(),
                     json!({
-                        "supported":slot.as_ref().is_some_and(|slot| slot.provider.supports(kind)),
-                        "provider":slot.as_ref().map(|slot| slot.provider.id()),
-                        "ready":slot.as_ref().is_some_and(|slot| slot.ready()),
+                        "supported":slot.provider.supports(kind),
+                        "provider":slot.provider.id(),
+                        "ready":slot.ready(),
                     }),
                 );
             }
@@ -162,11 +157,7 @@ async fn dispatch(state: AppState, request: Request) -> Response {
                 json!({"tasks": capabilities, "proxy_schemes":["http","https","socks4","socks4a","socks5","socks5h"], "persistent_tasks":false}),
             );
         }
-        "/result"
-        | "/turnstile"
-        | "/cf_clearance"
-        | "/recaptcha_v3"
-        | "/recaptcha_enterprise_v3" => {}
+        "/result" | "/turnstile" | "/cf_clearance" => {}
         _ => {
             tracing::debug!(
                 event = "request_rejected",
@@ -238,8 +229,7 @@ async fn dispatch(state: AppState, request: Request) -> Response {
     let kind = match path {
         "/turnstile" => SolveKind::Turnstile,
         "/cf_clearance" => SolveKind::CfClearance,
-        "/recaptcha_v3" => SolveKind::RecaptchaV3,
-        _ => SolveKind::RecaptchaEnterpriseV3,
+        _ => unreachable!("task route was validated above"),
     };
     let job = match build_job(kind, &params, config) {
         Ok(job) => job,
@@ -324,29 +314,6 @@ fn build_job(kind: SolveKind, params: &Params, config: &Config) -> Result<SolveJ
         return Err("missing sitekey parameter".into());
     }
     let action = params.get("action");
-    if matches!(
-        kind,
-        SolveKind::RecaptchaV3 | SolveKind::RecaptchaEnterpriseV3
-    ) {
-        let key = sitekey.as_deref().unwrap_or_default();
-        if key.is_empty()
-            || key.len() > 128
-            || !key
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-        {
-            return Err("bad sitekey parameter".into());
-        }
-        if action.as_deref().is_some_and(|action| {
-            !action
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'/')
-        }) {
-            return Err(
-                "bad action parameter: reCAPTCHA action may only contain A-Z a-z 0-9 _ /".into(),
-            );
-        }
-    }
     let client_proxy = params
         .get("proxy")
         .filter(|s| !s.trim().is_empty())

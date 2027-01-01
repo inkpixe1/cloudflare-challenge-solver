@@ -50,7 +50,7 @@ async fn proxy_handshake_failure_does_not_invoke_the_engine() {
         let _ = stream.read(&mut bytes).await;
         stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
     });
-    let (app, service, provider) = app(config(), Duration::ZERO, false).await;
+    let (app, service, provider) = app(config(), Duration::ZERO).await;
     let request = Request::builder()
         .method("POST")
         .uri("/cf_clearance")
@@ -109,7 +109,7 @@ async fn warp_readiness_requires_an_ip_and_an_active_tunnel() {
         let mut config = config();
         config.warp_proxy = Some(proxy);
         config.warp_check_url = "http://trace.test/cdn-cgi/trace".into();
-        let (_, service, _) = app(config, Duration::ZERO, false).await;
+        let (_, service, _) = app(config, Duration::ZERO).await;
         assert_eq!(service.ready(), expected);
         fixture.await.unwrap();
     }

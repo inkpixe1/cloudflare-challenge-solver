@@ -53,7 +53,7 @@ async fn result(app: &axum::Router, id: &str) -> Value {
 
 #[tokio::test]
 async fn authentication_forms_priority_and_public_health() {
-    let (app, _, _) = app(config(), Duration::ZERO, false).await;
+    let (app, _, _) = app(config(), Duration::ZERO).await;
     for uri in ["/health", "/ready"] {
         assert_eq!(
             request(&app, "GET", uri, Value::Null, &[]).await.0,
@@ -86,7 +86,7 @@ async fn authentication_forms_priority_and_public_health() {
 
 #[tokio::test]
 async fn body_fields_override_query_and_timeout_is_clamped() {
-    let (app, _, provider) = app(config(), Duration::ZERO, false).await;
+    let (app, _, provider) = app(config(), Duration::ZERO).await;
     let (_, submitted) = request(
         &app,
         "POST",
@@ -108,7 +108,7 @@ async fn body_fields_override_query_and_timeout_is_clamped() {
 
 #[tokio::test]
 async fn first_query_value_and_post_result_are_compatible() {
-    let (app, _, provider) = app(config(), Duration::ZERO, false).await;
+    let (app, _, provider) = app(config(), Duration::ZERO).await;
     let (_, submitted) = request(&app,"GET","/turnstile?url=https%3A%2F%2Ffirst.test&url=https%3A%2F%2Fsecond.test&sitekey=fixture&timeout=1",Value::Null,&[("x-api-key","key-a")]).await;
     let id = submitted["taskId"].as_str().unwrap();
     result(&app, id).await;
@@ -130,7 +130,7 @@ async fn first_query_value_and_post_result_are_compatible() {
 
 #[tokio::test]
 async fn task_ownership_and_repeat_reads() {
-    let (app, _, _) = app(config(), Duration::ZERO, false).await;
+    let (app, _, _) = app(config(), Duration::ZERO).await;
     let (_, submitted) = request(
         &app,
         "GET",
@@ -161,36 +161,48 @@ async fn task_ownership_and_repeat_reads() {
 }
 
 #[tokio::test]
-async fn unsupported_recaptcha_is_an_explicit_async_error() {
-    let (app, _, _) = app(config(), Duration::ZERO, false).await;
-    let (_, submitted) = request(
+async fn removed_recaptcha_routes_return_not_found_without_creating_tasks() {
+    let (app, service, provider) = app(config(), Duration::ZERO).await;
+    for path in ["/recaptcha_v3", "/recaptcha_enterprise_v3"] {
+        for method in ["GET", "POST"] {
+            let (status, value) = request(
+                &app,
+                method,
+                &format!("{path}?url=https://fixture.test&sitekey=fixture"),
+                json!({"url":"https://fixture.test","sitekey":"fixture","action":"login"}),
+                &[("x-api-key", "key-a")],
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(value["errorCode"], "ERROR_WRONG_PAGEURL");
+            assert!(value.get("taskId").is_none());
+        }
+    }
+    assert!(provider.jobs.lock().unwrap().is_empty());
+    assert_eq!(service.snapshot(), (1, 1, 0));
+    let (_, capabilities) = request(
         &app,
-        "POST",
-        "/recaptcha_v3",
-        json!({"url":"https://fixture.test","sitekey":"fixture","action":"login"}),
+        "GET",
+        "/capabilities",
+        Value::Null,
         &[("x-api-key", "key-a")],
     )
     .await;
-    let value = result(&app, submitted["taskId"].as_str().unwrap()).await;
-    assert_eq!(value["errorCode"], "ERROR_CAPTCHA_UNSOLVABLE");
-    assert!(
-        value["errorDescription"]
-            .as_str()
-            .unwrap()
-            .contains("no provider")
-    );
+    let tasks = capabilities["tasks"].as_object().unwrap();
+    assert_eq!(tasks.len(), 2);
+    for kind in ["turnstile", "cf_clearance"] {
+        assert_eq!(tasks[kind]["supported"], true);
+        assert_eq!(tasks[kind]["provider"], "fixture");
+        assert_eq!(tasks[kind]["ready"], true);
+    }
 }
 
 #[tokio::test]
 async fn validation_and_unknown_routes_use_legacy_envelopes() {
-    let (app, _, _) = app(config(), Duration::ZERO, false).await;
+    let (app, _, _) = app(config(), Duration::ZERO).await;
     for (uri, body) in [
         ("/turnstile", json!({"url":"https://fixture.test"})),
         ("/cf_clearance", json!({"url":"file:///etc/passwd"})),
-        (
-            "/recaptcha_v3",
-            json!({"url":"https://fixture.test","sitekey":"fixture","action":"bad-action"}),
-        ),
         (
             "/cf_clearance",
             json!({"url":"https://fixture.test","proxy":"http://secret:password@invalid:bad"}),
@@ -214,7 +226,7 @@ async fn ttl_is_measured_from_submission_and_storage_is_bounded() {
     let mut config = config();
     config.task_ttl = Duration::from_millis(50);
     config.max_tasks = 1;
-    let (app, _, _) = app(config, Duration::ZERO, false).await;
+    let (app, _, _) = app(config, Duration::ZERO).await;
     let uri = "/cf_clearance?url=https://fixture.test";
     let (_, first) = request(&app, "GET", uri, Value::Null, &[("x-api-key", "key-a")]).await;
     result(&app, first["taskId"].as_str().unwrap()).await;
@@ -238,7 +250,7 @@ async fn queue_timeout_and_execution_deadline_have_distinct_errors() {
     let mut config = config();
     config.queue_timeout = Duration::from_millis(40);
     config.default_timeout = Duration::from_millis(150);
-    let (app, service, _) = app(config, Duration::from_secs(2), false).await;
+    let (app, service, _) = app(config, Duration::from_secs(2)).await;
     let uri = "/cf_clearance?url=https://fixture.test";
     let (_, first) = request(&app, "GET", uri, Value::Null, &[("x-api-key", "key-a")]).await;
     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -261,7 +273,7 @@ async fn queue_timeout_and_execution_deadline_have_distinct_errors() {
 
 #[tokio::test]
 async fn readiness_failure_does_not_change_health_capacity_schema() {
-    let (app, service, _) = app(config(), Duration::ZERO, false).await;
+    let (app, service, _) = app(config(), Duration::ZERO).await;
     service.shutdown().await;
     assert_eq!(
         request(&app, "GET", "/ready", Value::Null, &[]).await.0,

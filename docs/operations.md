@@ -8,7 +8,7 @@
 
 ## 工作流
 
-verify 原生验证 amd64、arm64 上的 API、任务、进程及旧后端契约，并检查发布选择、附件恢复及工作流语法。image 独立构建两个 Cargo 项目，执行容器验证，并生成各架构的 solver-image artifact，保留 30 天。普通构建归档使用 solver-ci:<arch>，正式发布归档使用对应版本的主服务镜像。
+verify 原生验证 amd64、arm64 上的 API、任务及进程契约，并检查发布选择、附件恢复及工作流语法。image 独立构建两个 Cargo 项目，执行容器验证，并生成各架构的 solver-image artifact，保留 30 天。普通构建归档使用 solver-ci:<arch>，正式发布归档使用对应版本的主服务镜像。
 
 普通分支及手动 image 构建只验证和保存归档。唯一新版本发布入口是推送 v* tag，由 release 工作流校验 tag 与 main 关系、复用 image 验证，再发布 GHCR 多架构镜像和 GitHub Release。正式版本成功后调用 latest 工作流，按 SemVer 同步最高已发布稳定版；预发布不触碰 latest。详见 [发布与恢复](releasing.md)。
 
@@ -33,15 +33,14 @@ upstream-check 需要仓库允许工作流创建 PR。可以配置 UPSTREAM_UPDA
 | result_polled / result_not_found / tasks_expired | DEBUG | 结果查询、过期记录清理；不重复打印任务完成日志 |
 | proxy_probe_started / proxy_probe_completed | DEBUG | 请求指定代理的预检过程 |
 | engine_started / engine_reaped / task_resources_released | DEBUG | 子进程 PID、回收和执行名额释放 |
-| backend_task_draining / backend_quarantined | WARN / ERROR | 旧服务超时后的排空及隔离 |
 | service_stopping / service_drained | INFO | 停止接收、当前任务量和排空完成；超时取消使用 WARN |
 
-queue_ms 包含等待代理预检和执行名额的时间；execution_ms 是本服务观察到的执行时长，total_ms 从任务接收起算。provider_elapsed_ms 来自引擎报告，可能与本服务计时不同。失败的 phase=admission 表示尚未执行（例如队列超时、代理不可用或能力未配置），phase=execution 表示执行阶段失败。容量数值是打印时的快照，不是累计计数。proxy_source 只记录 request、warp、default 或 direct，不记录代理地址。
+queue_ms 包含等待代理预检和执行名额的时间；execution_ms 是本服务观察到的执行时长，total_ms 从任务接收起算。provider_elapsed_ms 来自引擎报告，可能与本服务计时不同。失败的 phase=admission 表示尚未执行（例如队列超时或代理不可用），phase=execution 表示执行阶段失败。容量数值是打印时的快照，不是累计计数。proxy_source 只记录 request、warp、default 或 direct，不记录代理地址。
 
-默认 RUST_LOG 为 warn,solver_api=info,provider_proofofbots=info,provider_legacy_http=info，包含适配器的故障日志。需要详细排障时设置：
+默认 RUST_LOG 为 warn,solver_api=info,provider_proofofbots=info，包含适配器的故障日志。需要详细排障时设置：
 
 ~~~dotenv
-RUST_LOG=solver_api=debug,provider_proofofbots=debug,provider_legacy_http=debug
+RUST_LOG=solver_api=debug,provider_proofofbots=debug
 ~~~
 
 通过 docker compose up -d 重建服务容器后生效，再使用 docker compose logs -f --tail=100 solver 查看。健康检查和结果轮询只在 DEBUG 输出；未知路由和无效任务 ID 不记录其原始文本。目标仅记录协议、域名和端口，去掉 URL 凭据、路径、query、fragment，并限制到 256 字节；sitekey、action/cdata、API key、token、cookie 值、代理凭据及上游 stdout/stderr 均不写入日志。
@@ -54,11 +53,9 @@ SOLVER_WORKERS 是执行任务总上限；MAX_QUEUE 包含正在做或等待代�
 
 内存需要按“API 基线 + 并发 × 实测单进程峰值 + 余量”配置。CF_HEAP_MB 只限制 V8 heap；同容器 OOM 仍可能影响整个 API，因此不能将进程边界视为完整资源隔离。
 
-所有名额占满时 /health 仍返回 ok，available=0。/ready 在引擎不存在、哈希不符、必需旧后端不可用或 WARP 不可用时返回 503。旧服务后台检查使用不完整请求确认端点和认证，不会创建任务。
+所有名额占满时 /health 仍返回 ok，available=0。/ready 在引擎不存在、哈希不符或 WARP 不可用时返回 503。
 
 退出时先拒绝新任务并取消队列，运行任务有 SHUTDOWN_GRACE_SECONDS 排空预算；超时后取消并回收子进程。Compose 预留 60 秒停止宽限。
-
-旧服务没有取消 API。外部任务超时后，本服务保留后端配额并继续有界轮询，直到确认旧任务结束；无法确认终态则隔离该 provider，使其不再接新任务。排查后应同时重启旧后端和 API，避免未知远端任务继续占资源。API 关闭本身无法终止外部旧服务中的求解。
 
 ## 迁移差异
 
@@ -71,7 +68,7 @@ SOLVER_WORKERS 是执行任务总上限；MAX_QUEUE 包含正在做或等待代�
 | 浏览器配置 | core 不使用 HEADLESS、CHROME_BIN、Xvfb 等配置 |
 | 代理 | 保留 host:port:user:pass 简写，推荐规范 URL；HTTPS 证书保持严格校验 |
 | cookies | 当前上游只导出原始 host 的集合，无真实 domain/path |
-| reCAPTCHA | 要使用 legacy-http 后端，不能仅凭同名端点存在判断可用 |
+| reCAPTCHA | 两个 v3 接口已移除，鉴权通过后返回 HTTP 404；不创建任务 |
 | 持久性 | 与参考服务相同，重启任务丢失 |
 | 多副本 | 未实现共享队列/存储；需明确任务路由，不能直接任意分发轮询请求 |
 
@@ -91,6 +88,6 @@ WARP 代理由用户自行部署；本项目不提供对应镜像、Compose 服�
 
 ## 验证范围
 
-自动测试覆盖接口参数合并、凭据优先级、key 隔离、TTL、队列与执行预算、输出限额、子进程回收和旧服务故障。镜像 smoke 使用 CI runner 上的自有 HTTP fixture，只验证引擎实际运行及完整 API 链路，不会伪造验证码通过率。
+自动测试覆盖接口参数合并、凭据优先级、key 隔离、TTL、队列与执行预算、输出限额、子进程回收及已移除接口的 404 行为。镜像 smoke 使用 CI runner 上的自有 HTTP fixture，只验证引擎实际运行及完整 API 链路，不会伪造验证码通过率。
 
 发布前还应在自有或授权环境验证：Turnstile token 的服务端校验、整页挑战通过及同出口同 UA 重放、需要的跨域 cookie 行为、部署用代理协议及认证、WARP 网络出口。未做的项目必须保留为未验证，不用上游 README 的性能数字替代本项目实测。

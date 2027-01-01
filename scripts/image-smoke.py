@@ -151,7 +151,16 @@ def main():
         assert "cf_clearance" not in solution, "fixture must not fabricate a clearance"
         caps = request("/capabilities")
         assert caps["tasks"]["turnstile"]["supported"]
-        assert not caps["tasks"]["recaptcha_v3"]["supported"]
+        assert caps["tasks"]["cf_clearance"]["supported"]
+        assert set(caps["tasks"]) == {"turnstile", "cf_clearance"}
+        for path in ("/recaptcha_v3", "/recaptcha_enterprise_v3"):
+            try:
+                request(path, {"url": "https://fixture.test/", "sitekey": "fixture"})
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
+                assert "taskId" not in json.load(error)
+            else:
+                raise AssertionError(f"Removed task route is still registered: {path}")
         run("docker", "exec", name, "/app/bin/solver-api", "healthcheck")
         run("docker", "stop", "--time", "45", name)
         output = run("docker", "logs", name, capture_output=True)

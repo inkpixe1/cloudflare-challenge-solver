@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 移除上游不支持的 /recaptcha_v3、/recaptcha_enterprise_v3 求解接口；鉴权通过后返回 HTTP 404，不再创建任务，/capabilities 仅列出 Turnstile 与 cf_clearance。
+- 移除旧服务 HTTP provider、LEGACY_* 与 CLOUDFLARE_PROVIDER 配置，以及兼容后端 Compose 文件；部署包仅包含主服务 Compose。
 - 新增 v* tag 自动发版：统一构建时版本，复用已验证镜像，自动生成 Release Notes、部署包、发布清单及 SHA256SUMS，并核验附件后公开 Release。
 - 自动维护最高已发布稳定版的 latest 多架构镜像别名；支持历史正式版补齐、串行同步、旧版本重跑及失败恢复。
 - 补齐任务接收、排队、执行、成功/失败、拒绝、就绪变化及关闭排空的结构化日志；通过 request_id、task_id 关联异步任务，响应新增 X-Request-ID。

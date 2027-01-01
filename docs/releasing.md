@@ -34,7 +34,7 @@ git push origin v1.2.1
 | --- | --- |
 | solver-amd64.tar.gz | 已验证的 amd64 主服务镜像，使用正式版本标签 |
 | solver-arm64.tar.gz | 已验证的 arm64 主服务镜像，使用正式版本标签 |
-| deployment.tar.gz | Compose、兼容后端 Compose、版本化环境示例、OpenAPI、README 和许可证 |
+| deployment.tar.gz | Compose、版本化环境示例、OpenAPI、README 和许可证 |
 | release-manifest.json | tag、版本、源码提交、上游提交、各平台和整体 manifest digest、引擎二进制校验和 |
 | SHA256SUMS | 其余四个附件的 SHA-256 |
 
