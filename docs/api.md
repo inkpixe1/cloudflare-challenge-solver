@@ -1,6 +1,6 @@
 # HTTP API
 
-兼容基线为 /home/cloudflare-solver 的 c6fc6ef40a269638eb51d6e10a96ca7f7a338b78。对外采用提交 taskId，再轮询结果的方式。
+兼容基线为 [kyuphoenix/cloudflare-solver](https://github.com/kyuphoenix/cloudflare-solver) 的固定提交 [c6fc6ef40a269638eb51d6e10a96ca7f7a338b78](https://github.com/kyuphoenix/cloudflare-solver/tree/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78)。对外采用提交 taskId，再轮询结果的方式。
 
 机器可读契约见 [OpenAPI 3.1](openapi.json)。
 

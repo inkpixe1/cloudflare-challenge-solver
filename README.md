@@ -1,6 +1,6 @@
 # Cloudflare Challenge Solver API
 
-为 proofofbots/cloudflare-challenge-solver 提供与参考 cloudflare-solver 相同风格的异步 HTTP API，以及独立 Docker 交付。
+为 [proofofbots/cloudflare-challenge-solver](https://github.com/proofofbots/cloudflare-challenge-solver) 提供与参考项目 [kyuphoenix/cloudflare-solver](https://github.com/kyuphoenix/cloudflare-solver) 相同风格的异步 HTTP API，以及独立 Docker 交付。
 
 上游以 Git submodule 固定提交，包装层只调用 cf-solve 的 JSON CLI；两个 Rust 项目独立编译、独立锁依赖。上游源码没有本地补丁。
 

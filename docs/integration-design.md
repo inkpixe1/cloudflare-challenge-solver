@@ -26,17 +26,16 @@
 
 ## 2. 已核实的项目基线
 
-以下结论来自本机只读检查，不把浮动分支视为版本依据：
+以下 GitHub 仓库与固定提交是本设计的核对基线，不把浮动分支视为版本依据：
 
-| 对象 | 当前状态 |
+| 对象 | 仓库与固定基线 |
 | --- | --- |
-| 外层本项目 | /home/cloudflare-challenge-solver；origin 为 inkpixe1/cloudflare-challenge-solver；当前已跟踪内容仅 LICENSE |
-| 已存在的嵌套上游克隆 | cloudflare-challenge-solver/；目前是未跟踪的独立 Git 仓库，不是 submodule |
-| 上游来源 | proofofbots/cloudflare-challenge-solver |
-| 本机上游快照 | 6eb02738cc1ff4a104acde78937b5b4502c1ad47 |
-| 可用的标签基线 | v1.2.0 对应 81bc7e2c14916f9238e9c8e2ff2d21a9e1d90b40 |
-| 两个上游提交的差异 | 当前本机快照相比该标签只修改 README 的日期，求解源码相同 |
-| 参考项目 | /home/cloudflare-solver；c6fc6ef40a269638eb51d6e10a96ca7f7a338b78 |
+| 本项目 | [inkpixe1/cloudflare-challenge-solver](https://github.com/inkpixe1/cloudflare-challenge-solver) |
+| 上游来源 | [proofofbots/cloudflare-challenge-solver](https://github.com/proofofbots/cloudflare-challenge-solver) |
+| 上游调研快照 | [6eb02738cc1ff4a104acde78937b5b4502c1ad47](https://github.com/proofofbots/cloudflare-challenge-solver/tree/6eb02738cc1ff4a104acde78937b5b4502c1ad47) |
+| 可用的标签基线 | v1.2.0 对应 [81bc7e2c14916f9238e9c8e2ff2d21a9e1d90b40](https://github.com/proofofbots/cloudflare-challenge-solver/tree/81bc7e2c14916f9238e9c8e2ff2d21a9e1d90b40) |
+| 两个上游提交的差异 | 调研快照相比该标签只修改 README 的日期，求解源码相同 |
+| 参考项目 | [kyuphoenix/cloudflare-solver](https://github.com/kyuphoenix/cloudflare-solver)；固定提交 [c6fc6ef40a269638eb51d6e10a96ca7f7a338b78](https://github.com/kyuphoenix/cloudflare-solver/tree/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78) |
 
 建议第一版引用 v1.2.0 对应的完整提交 SHA；实施时仍需在远程 CI 验证，不把标签名称本身当成不可变锁。
 
@@ -44,9 +43,9 @@
 
 | 文件 | 与本设计相关的事实 |
 | --- | --- |
-| 参考项目 docs/api.md、src/server.rs | 提交任务、轮询、三种鉴权方式、JSON 外形、错误码和参数优先级 |
-| 参考项目 src/tasks.rs | 任务以 key 隔离；当前 TTL 从提交时间起计算 |
-| 参考项目 src/main.rs、docs/environment-variables.md | 默认执行预算 29 秒、排队预算 20 秒、WARP 与默认代理优先关系 |
+| 参考项目 [docs/api.md](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/docs/api.md)、[src/server.rs](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/src/server.rs) | 提交任务、轮询、三种鉴权方式、JSON 外形、错误码和参数优先级 |
+| 参考项目 [src/tasks.rs](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/src/tasks.rs) | 任务以 key 隔离；当前 TTL 从提交时间起计算 |
+| 参考项目 [src/main.rs](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/src/main.rs)、[docs/environment-variables.md](https://github.com/kyuphoenix/cloudflare-solver/blob/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78/docs/environment-variables.md) | 默认执行预算 29 秒、排队预算 20 秒、WARP 与默认代理优先关系 |
 | 上游 src/bin/cf-solve.rs | 已有 --json；成功结果含 cleared、cookies、user_agent、exit、turnstile；失败可有 JSON 及非零退出码 |
 | 上游 src/solve.rs | --wait 对每轮设置时间上限，多轮还可能继续运行；导出的 cookies 取原始目标 host 对应的集合 |
 | 上游 src/options.rs、src/lib.rs | 提供 Cloudflare/Turnstile 能力，未见与参考项目 reCAPTCHA v3 对应的公开求解接口 |
@@ -137,7 +136,7 @@ submodule 的路径固定，仓库地址用无需开发者 SSH key 的公开 HTT
 
 gitlink 是源码版本的唯一权威记录。engine.toml 不再重复保存第二份提交 SHA；构建时从实际 gitlink/HEAD 导出 engine.json，内含 wrapper revision、engine revision、标签说明、目标架构、二进制哈希及适配器契约版本。CI 校验子模块 HEAD 与 gitlink 一致、工作区无差异。
 
-当前未跟踪的 cloudflare-challenge-solver/ 不应被直接当普通目录 git add，否则只会得到缺少 .gitmodules 定义的嵌套仓库引用。实施时先记录其远端、完整 SHA、分支、未提交及未跟踪内容；将现有克隆作为备份保留，再创建规范的 third_party/cf-engine 子模块。本次设计阶段保持现有目录不变。
+接入已有上游克隆时，应先记录其远端、完整 SHA、分支、未提交及未跟踪内容，并保留备份。上游只通过规范的 third_party/cf-engine 子模块引用，不将独立克隆当作普通源码目录提交，以免形成缺少 .gitmodules 定义的嵌套仓库引用。
 
 引用方式比较：
 
@@ -153,7 +152,7 @@ gitlink 是源码版本的唯一权威记录。engine.toml 不再重复保存第
 
 ## 5. 对外 API 兼容契约
 
-以参考项目上述固定提交作为 v1 契约基线。OpenAPI 文档、样例和兼容测试放在本项目；运行镜像不需要挂载 /home/cloudflare-solver。
+以参考项目上述固定提交作为 v1 契约基线。OpenAPI 文档、样例和兼容测试放在本项目；运行镜像不需要挂载参考项目源码。
 
 | 端点 | 方法 | 对外行为 | 默认 provider |
 | --- | --- | --- | --- |
@@ -539,7 +538,7 @@ API 兼容测试使用同一组 fixture/mock 让两套接口产生确定结果�
 
 ## 15. 核对来源
 
-本地代码基线见第 2 节。官方文档用于核对引用和镜像方案；以下地址作为资料记录，不是构建时的浮动下载入口：
+GitHub 仓库与固定提交见第 2 节。官方文档用于核对引用和镜像方案；以下地址作为资料记录，不是构建时的浮动下载入口：
 
 ~~~text
 Git submodule 模型及工作流：
@@ -553,4 +552,7 @@ https://docs.docker.com/build/building/multi-stage/
 
 上游已检查的源码快照：
 https://github.com/proofofbots/cloudflare-challenge-solver/tree/6eb02738cc1ff4a104acde78937b5b4502c1ad47
+
+参考项目已检查的源码快照：
+https://github.com/kyuphoenix/cloudflare-solver/tree/c6fc6ef40a269638eb51d6e10a96ca7f7a338b78
 ~~~
