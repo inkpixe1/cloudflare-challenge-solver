@@ -9,6 +9,7 @@ members = [
 exclude = ["third_party/cf-engine", "cloudflare-challenge-solver"]
 
 [workspace.package]
+# Internal crate metadata; the service version is injected from release tags.
 version = "1.2.0"
 edition = "2024"
 rust-version = "1.93"

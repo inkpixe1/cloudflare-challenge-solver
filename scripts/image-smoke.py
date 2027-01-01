@@ -3,6 +3,7 @@
 import argparse
 import http.server
 import json
+from pathlib import Path
 import socket
 import socketserver
 import subprocess
@@ -74,6 +75,8 @@ def run(*args, **kwargs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", required=True)
+    parser.add_argument("--expected-version", required=True)
+    parser.add_argument("--metadata-output", type=Path, required=True)
     args = parser.parse_args()
     name = "solver-smoke-" + uuid.uuid4().hex[:12]
     target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Target)
@@ -106,7 +109,8 @@ def main():
             "--tmpfs", "/tmp:size=128m,mode=1777", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges:true", "--env", f"PORT={port}",
             "--env", "API_KEY=fixture-api-key", "--env", "SOLVER_WORKERS=1",
-            "--env", "WARP=0", "--env", "WARP_PROXY_URL=invalid://ignored", args.image)
+            "--env", "WARP=0", "--env", "WARP_PROXY_URL=invalid://ignored",
+            "--env", "SOLVER_VERSION=runtime-must-not-override-build-version", args.image)
         for _ in range(100):
             try:
                 if request("/ready", auth=False)["status"] == "ok":
@@ -119,8 +123,16 @@ def main():
         health = request("/health", auth=False)
         assert health["capacity"] == 1 and health["active"] == 0
         version = request("/version")
+        assert version["wrapper_version"] == args.expected_version, version
+        assert len(version["wrapper_revision"]) == 40
         assert len(version["engine"]["revision"]) == 40
         assert len(version["engine"]["binary_sha256"]) == 64
+        labels = json.loads(run("docker", "image", "inspect", args.image, "--format", "{{json .Config.Labels}}", capture_output=True).stdout)
+        assert labels["org.opencontainers.image.version"] == version["wrapper_version"]
+        assert labels["org.opencontainers.image.revision"] == version["wrapper_revision"]
+        assert labels["io.inkpixe1.solver.engine.revision"] == version["engine"]["revision"]
+        args.metadata_output.parent.mkdir(parents=True, exist_ok=True)
+        args.metadata_output.write_text(json.dumps(version, indent=2) + "\n")
         submitted = request("/cf_clearance", {"url": f"http://127.0.0.1:{target.server_port}/", "timeout": 10})
         assert submitted["errorId"] == 0, submitted
         for _ in range(150):

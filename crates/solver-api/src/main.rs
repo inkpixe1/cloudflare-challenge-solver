@@ -33,7 +33,7 @@ async fn serve() -> Result<(), String> {
     let config = Arc::new(Config::from_env()?);
     tracing::info!(
         event = "service_starting",
-        wrapper_version = env!("CARGO_PKG_VERSION"),
+        wrapper_version = solver_api::wrapper_version(),
         workers = config.workers,
         max_queue = config.max_queue,
         max_tasks = config.max_tasks,

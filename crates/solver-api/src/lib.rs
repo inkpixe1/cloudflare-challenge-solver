@@ -417,8 +417,14 @@ fn provider_error(failure: &ProviderError) -> Response {
     error(StatusCode::OK, failure.code(), failure.message)
 }
 
+pub fn wrapper_version() -> &'static str {
+    option_env!("SOLVER_VERSION")
+        .filter(|value| !value.is_empty())
+        .unwrap_or("dev")
+}
+
 pub fn version_info(engine: Value) -> Value {
-    json!({"wrapper_version":env!("CARGO_PKG_VERSION"), "wrapper_revision":option_env!("WRAPPER_REVISION").unwrap_or("unknown"), "engine":engine})
+    json!({"wrapper_version":wrapper_version(), "wrapper_revision":option_env!("WRAPPER_REVISION").unwrap_or("unknown"), "engine":engine})
 }
 
 /// Probe mode for the image healthcheck; does not initialize or execute the engine.
