@@ -21,6 +21,7 @@ fn job() -> SolveJob {
 }
 
 fn provider(script: &str, limit: usize) -> (tempfile::TempDir, CliProvider) {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("cf-solve");
     std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();

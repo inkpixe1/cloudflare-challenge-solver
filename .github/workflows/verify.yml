@@ -47,6 +47,12 @@ jobs:
         run: python3 scripts/check-source.py
       - name: Compile and test wrapper contracts
         run: cargo test --workspace --locked
+      - name: Exercise subprocess lifecycle repeatedly
+        run: |
+          for attempt in {1..50}; do
+            echo "Subprocess lifecycle attempt $attempt"
+            cargo test -p provider-proofofbots --test process --locked
+          done
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check formatting

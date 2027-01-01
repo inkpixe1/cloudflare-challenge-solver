@@ -161,7 +161,14 @@ impl SolverProvider for CliProvider {
         let mut child = self
             .command(job, &context)
             .spawn()
-            .map_err(|_| ProviderError::new(ErrorKind::Crashed))?;
+            .map_err(|error| {
+                tracing::warn!(
+                    error_kind = ?error.kind(),
+                    os_error = error.raw_os_error(),
+                    "could not start solver process"
+                );
+                ProviderError::new(ErrorKind::Crashed)
+            })?;
         let group = ProcessGroup(child.id());
         let stdout = child
             .stdout
@@ -192,7 +199,10 @@ impl SolverProvider for CliProvider {
                             Err(error) => Err(error),
                             Ok(_) => Err(ProviderError::new(ErrorKind::InvalidOutput)),
                         }
-                    } else { Err(ProviderError::new(ErrorKind::Crashed)) }
+                    } else {
+                        tracing::warn!(?status, "solver process exited unexpectedly");
+                        Err(ProviderError::new(ErrorKind::Crashed))
+                    }
                 },
                 Err(_) => Err(ProviderError::new(ErrorKind::InvalidOutput)),
             }
