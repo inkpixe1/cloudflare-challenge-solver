@@ -224,6 +224,10 @@ impl Params {
             .filter(|v| !v.is_null())
             .map(|value| match value {
                 Value::String(s) => s.clone(),
+                Value::Number(number) => match number.as_f64() {
+                    Some(value) if value.fract() == 0.0 => format!("{value:.0}"),
+                    _ => number.to_string(),
+                },
                 value => value.to_string(),
             })
             .or_else(|| self.query.get(key).cloned())

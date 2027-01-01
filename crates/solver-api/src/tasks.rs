@@ -77,6 +77,7 @@ impl TaskService {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let cancellation = CancellationToken::new();
         let created = Instant::now();
+        let tracked;
         {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             self.purge_locked(&mut tasks);
@@ -92,11 +93,14 @@ impl TaskService {
                     cancellation: cancellation.clone(),
                 },
             );
+            // Register while holding the admission lock so shutdown cannot miss a just-accepted task.
+            tracked = self.tracker.token();
         }
         let service = self.clone();
         let task_id = id.clone();
         let kind = job.kind;
-        self.tracker.spawn(async move {
+        tokio::spawn(async move {
+            let _tracked = tracked;
             let outcome =
                 AssertUnwindSafe(service.run(&task_id, job, cancellation, created, pending))
                     .catch_unwind()
@@ -260,9 +264,12 @@ impl TaskService {
     }
 
     pub async fn shutdown(&self) {
-        self.accepting.store(false, Ordering::Release);
-        self.stop_queue.cancel();
-        self.tracker.close();
+        {
+            let _tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            self.accepting.store(false, Ordering::Release);
+            self.stop_queue.cancel();
+            self.tracker.close();
+        }
         if timeout(self.config.shutdown_grace, self.tracker.wait())
             .await
             .is_err()
@@ -308,19 +315,30 @@ pub async fn probe_proxy(proxy: &str, target: &str, budget: Duration) -> Result<
 async fn probe_warp(proxy: &str, target: &str, budget: Duration) -> Result<(), ProviderError> {
     let failure = || ProviderError::new(ErrorKind::ProxyUnavailable);
     let proxy = reqwest::Proxy::all(proxy).map_err(|_| failure())?;
-    let client = reqwest::Client::builder().no_proxy().proxy(proxy)
-        .redirect(reqwest::redirect::Policy::none()).timeout(budget).build().map_err(|_| failure())?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .proxy(proxy)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(budget)
+        .build()
+        .map_err(|_| failure())?;
     let mut response = client.get(target).send().await.map_err(|_| failure())?;
-    if !response.status().is_success() { return Err(failure()); }
+    if !response.status().is_success() {
+        return Err(failure());
+    }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| failure())? {
-        if chunk.len() > (16 * 1024_usize).saturating_sub(body.len()) { return Err(failure()); }
+        if chunk.len() > (16 * 1024_usize).saturating_sub(body.len()) {
+            return Err(failure());
+        }
         body.extend_from_slice(&chunk);
     }
     let body = std::str::from_utf8(&body).map_err(|_| failure())?;
     let ip = body.lines().find_map(|line| line.strip_prefix("ip="));
     let warp = body.lines().find_map(|line| line.strip_prefix("warp="));
-    if ip.is_none_or(|ip| ip.parse::<std::net::IpAddr>().is_err()) || !matches!(warp, Some("on" | "plus")) {
+    if ip.is_none_or(|ip| ip.parse::<std::net::IpAddr>().is_err())
+        || !matches!(warp, Some("on" | "plus"))
+    {
         return Err(failure());
     }
     Ok(())

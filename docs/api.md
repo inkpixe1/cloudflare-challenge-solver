@@ -2,6 +2,8 @@
 
 兼容基线为 /home/cloudflare-solver 的 c6fc6ef40a269638eb51d6e10a96ca7f7a338b78。对外采用提交 taskId，再轮询结果的方式。
 
+机器可读契约见 [OpenAPI 3.1](openapi.json)。
+
 ## 鉴权
 
 设置 API_KEY 后，/health 和 /ready 以外的端点需要以下任一凭据，优先级从上到下：

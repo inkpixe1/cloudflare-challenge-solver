@@ -91,7 +91,7 @@ async fn body_fields_override_query_and_timeout_is_clamped() {
         &app,
         "POST",
         "/turnstile?url=https%3A%2F%2Fquery.test&action=query&cdata=query",
-        json!({"url":"https://body.test/","sitekey":"0x-fixture","action":"body","timeout":999}),
+        json!({"url":"https://body.test/","sitekey":"0x-fixture","action":"body","timeout":999.0}),
         &[("x-api-key", "key-a")],
     )
     .await;

@@ -84,3 +84,29 @@ async fn proxy_handshake_failure_does_not_invoke_the_engine() {
     }
     panic!("proxy fixture did not finish");
 }
+
+#[tokio::test]
+async fn warp_readiness_requires_an_ip_and_an_active_tunnel() {
+    for (trace, expected) in [
+        ("ip=192.0.2.1\nwarp=on\n", true),
+        ("ip=192.0.2.1\nwarp=off\n", false),
+        ("ip=not-an-ip\nwarp=on\n", false),
+        ("ordinary proxy error", false),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let fixture = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 4096];
+            let _ = stream.read(&mut bytes).await;
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", trace.len(), trace);
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let mut config = config();
+        config.warp_proxy = Some(proxy);
+        config.warp_check_url = "http://trace.test/cdn-cgi/trace".into();
+        let (_, service, _) = app(config, Duration::ZERO, false).await;
+        assert_eq!(service.ready(), expected);
+        fixture.await.unwrap();
+    }
+}
