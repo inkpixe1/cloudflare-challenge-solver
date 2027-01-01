@@ -135,6 +135,36 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 release.inspect_manifest(IMAGE + ":latest", missing=True)
 
+    def test_new_architecture_images_are_checked_and_combined_without_rebuilding(self):
+        meta = metadata()
+        images = {arch: {"archive": Path(f"solver-{arch}.tar.gz"), "config_digest": CHILDREN[arch]} for arch in release.ARCHITECTURES}
+        states = []
+        for arch in release.ARCHITECTURES:
+            states.extend([None, {"digest": CHILDREN[arch], "manifest": {"config": {"digest": CHILDREN[arch]}}}])
+        states.extend([None, index()])
+        commands = []
+        loaded = {}
+        def command(*args):
+            commands.append(args)
+            if args[:2] == ("docker", "load"):
+                loaded["architecture"] = Path(args[3]).name.removeprefix("solver-").removesuffix(".tar.gz")
+            if args[:3] == ("docker", "image", "inspect"):
+                return CHILDREN[loaded["architecture"]]
+            return ""
+        with patch.object(release, "inspect_manifest", side_effect=states), patch.object(release, "command", side_effect=command), patch.object(release, "alias") as alias:
+            self.assertEqual(release.publish_images(meta, images), (DIGEST, CHILDREN))
+        self.assertEqual(alias.call_count, 2)
+        self.assertEqual(sum(args[:2] == ("docker", "load") for args in commands), 2)
+        self.assertFalse(any("build" in args for args in commands))
+
+    def test_conflicting_architecture_image_is_never_overwritten(self):
+        images = {"amd64": {"archive": Path("solver-amd64.tar.gz"), "config_digest": CHILDREN["amd64"]}}
+        conflict = {"digest": CHILDREN["amd64"], "manifest": {"config": {"digest": "sha256:" + "0" * 64}}}
+        with patch.object(release, "inspect_manifest", return_value=conflict), patch.object(release, "command") as command:
+            with self.assertRaisesRegex(ValueError, "different content"):
+                release.publish_images(metadata(), images)
+            command.assert_not_called()
+
 
 class LatestTests(unittest.TestCase):
     def sync(self, entries, current, manifest=True):
