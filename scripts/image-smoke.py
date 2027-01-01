@@ -4,6 +4,7 @@ import argparse
 import http.server
 import json
 import socket
+import socketserver
 import subprocess
 import threading
 import time
@@ -12,7 +13,7 @@ import urllib.request
 import uuid
 
 
-class Target(http.server.BaseHTTPRequestHandler):
+class Http1Target(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = b"solver-container-fixture"
         self.send_response(200)
@@ -24,6 +25,40 @@ class Target(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *_args):
         pass
+
+
+class Target(socketserver.BaseRequestHandler):
+    def handle(self):
+        # Upstream's TLS client also supports cleartext HTTP/2. Use a mature
+        # HTTP/2 fixture, retaining HTTP/1 for engines that negotiate differently.
+        self.request.settimeout(15)
+        preface = self.request.recv(24, socket.MSG_PEEK)
+        if not preface.startswith(b"PRI * HTTP/2.0"):
+            Http1Target(self.request, self.client_address, self.server)
+            return
+        from h2.config import H2Configuration
+        from h2.connection import H2Connection
+        from h2.events import DataReceived, RequestReceived
+        connection = H2Connection(config=H2Configuration(client_side=False))
+        connection.initiate_connection()
+        self.request.sendall(connection.data_to_send())
+        try:
+            while data := self.request.recv(65536):
+                for event in connection.receive_data(data):
+                    if isinstance(event, RequestReceived):
+                        body = b"solver-container-fixture"
+                        connection.send_headers(event.stream_id, [
+                            (b":status", b"200"),
+                            (b"content-type", b"text/plain"),
+                            (b"content-length", str(len(body)).encode()),
+                            (b"set-cookie", b"fixture_cookie=from-target; Path=/; HttpOnly"),
+                        ])
+                        connection.send_data(event.stream_id, body, end_stream=True)
+                    elif isinstance(event, DataReceived):
+                        connection.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
+                self.request.sendall(connection.data_to_send())
+        except (ConnectionError, TimeoutError):
+            pass
 
 
 def available_port():
@@ -84,7 +119,11 @@ def main():
             if result.get("status") != "processing":
                 break
             time.sleep(0.1)
-        assert result.get("status") == "ready", result
+        if result.get("status") != "ready":
+            # Controlled local fixture only: expose CLI diagnostics to explain image failures.
+            subprocess.run(["docker", "exec", name, "/app/bin/cf-solve",
+                            f"http://127.0.0.1:{target.server_port}/", "--json", "--wait", "5"], check=False)
+            raise AssertionError(result)
         solution = result["solution"]
         assert solution["userAgent"] and solution["userAgent"] == solution["user_agent"]
         assert {"name": "fixture_cookie", "value": "from-target", "domain": "", "path": "/"} in solution["cookies"]

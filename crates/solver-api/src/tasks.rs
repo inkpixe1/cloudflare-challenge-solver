@@ -248,7 +248,7 @@ impl TaskService {
         let slots = self.providers.all();
         futures_util::future::join_all(slots.iter().map(|slot| slot.refresh())).await;
         if let Some(proxy) = &self.config.warp_proxy {
-            let ready = probe_proxy(
+            let ready = probe_warp(
                 proxy,
                 &self.config.warp_check_url,
                 self.config.probe_timeout,
@@ -300,6 +300,27 @@ pub async fn probe_proxy(proxy: &str, target: &str, budget: Duration) -> Result<
     let response = client.head(target).send().await.map_err(|_| failure())?;
     // Any target HTTP status proves the proxy path, except proxy authentication rejection.
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return Err(failure());
+    }
+    Ok(())
+}
+
+async fn probe_warp(proxy: &str, target: &str, budget: Duration) -> Result<(), ProviderError> {
+    let failure = || ProviderError::new(ErrorKind::ProxyUnavailable);
+    let proxy = reqwest::Proxy::all(proxy).map_err(|_| failure())?;
+    let client = reqwest::Client::builder().no_proxy().proxy(proxy)
+        .redirect(reqwest::redirect::Policy::none()).timeout(budget).build().map_err(|_| failure())?;
+    let mut response = client.get(target).send().await.map_err(|_| failure())?;
+    if !response.status().is_success() { return Err(failure()); }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| failure())? {
+        if chunk.len() > (16 * 1024_usize).saturating_sub(body.len()) { return Err(failure()); }
+        body.extend_from_slice(&chunk);
+    }
+    let body = std::str::from_utf8(&body).map_err(|_| failure())?;
+    let ip = body.lines().find_map(|line| line.strip_prefix("ip="));
+    let warp = body.lines().find_map(|line| line.strip_prefix("warp="));
+    if ip.is_none_or(|ip| ip.parse::<std::net::IpAddr>().is_err()) || !matches!(warp, Some("on" | "plus")) {
         return Err(failure());
     }
     Ok(())

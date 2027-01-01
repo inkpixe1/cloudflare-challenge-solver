@@ -68,7 +68,9 @@ jobs:
           cache-to: type=gha,mode=max,scope=solver-${{ matrix.arch }}
           provenance: false
       - name: Exercise image against controlled target
-        run: python3 scripts/image-smoke.py --image solver-ci:${{ matrix.arch }}
+        run: |
+          python3 -m pip install --disable-pip-version-check h2==4.3.0
+          python3 scripts/image-smoke.py --image solver-ci:${{ matrix.arch }}
       - name: Package pinned optional WARP sidecar
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:

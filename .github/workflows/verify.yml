@@ -30,10 +30,10 @@ jobs:
           persist-credentials: false
       - name: Install pinned toolchain (remote runner only)
         run: rustup toolchain install 1.93.0 --profile minimal --component rustfmt --component clippy
-      - name: Bootstrap lockfile on the remote runner
+      - name: Record the committed dependency lock
         run: |
           mkdir -p artifacts
-          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          test -f Cargo.lock
           cp Cargo.lock artifacts/Cargo.lock
       - name: Format sources and retain the exact patch
         run: |

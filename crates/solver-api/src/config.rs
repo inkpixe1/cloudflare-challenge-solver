@@ -217,8 +217,12 @@ pub fn normalize_proxy(value: &str) -> Result<String, String> {
         if let [host, port, username, password] = parts.as_slice() {
             let mut proxy = Url::parse(&format!("{scheme}://{host}:{port}/"))
                 .map_err(|_| "bad proxy: invalid host or port")?;
-            proxy.set_username(username).map_err(|_| "bad proxy credentials")?;
-            proxy.set_password(Some(password)).map_err(|_| "bad proxy credentials")?;
+            proxy
+                .set_username(username)
+                .map_err(|_| "bad proxy credentials")?;
+            proxy
+                .set_password(Some(password))
+                .map_err(|_| "bad proxy credentials")?;
             return normalize_proxy(proxy.as_str());
         }
     }

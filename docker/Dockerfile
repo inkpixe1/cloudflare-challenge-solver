@@ -1,6 +1,6 @@
 # Built only by remote CI / an external build host. No local-server builds.
-ARG RUST_IMAGE=rust:1.93.0-bookworm
-ARG RUNTIME_IMAGE=debian:bookworm-slim
+ARG RUST_IMAGE=rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382
+ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 FROM ${RUST_IMAGE} AS api-builder
 ARG WRAPPER_REVISION
