@@ -1,6 +1,6 @@
 # 上游引用、兼容 API 与 Docker 交付设计
 
-设计日期：2027-01-01。本文是待实施方案；本次只新增设计文档，没有改动上游源码、Git 引用、服务实现或镜像。
+设计日期：2027-01-01。本文保留实施前的设计与基线，便于核对取舍；当前实现、部署方式和验证范围见 README.md、docs/api.md 与 docs/operations.md。
 
 ## 1. 结论与范围
 
@@ -477,7 +477,7 @@ OCI labels、/version 和 CI summary 同时记录 wrapper revision、完整 engi
 
 日常更新只需指定一个标签或完整提交；用户不必改 API 代码，也不必在运行容器中操作 Git。
 
-实施后提供统一入口 scripts/update-upstream.sh <tag-or-full-sha>，仅做 Git 状态检查及引用更新，并支持由 upstream-check 工作流以 ref 输入远程执行；这是预期交付的命令，目前尚未创建。更新提交遵守项目约定，例如 chore(upstream): bump engine to v1.2.1。
+统一入口 scripts/update-upstream.sh <tag-or-full-sha> 仅做 Git 状态检查及引用更新，并支持由 upstream-check 工作流以 ref 输入远程执行。更新提交遵守项目约定，例如 chore(upstream): bump engine to v1.2.1。
 
 1. 更新工具解析目标上游 ref 为完整 SHA，检查候选来源和已有 submodule 工作区状态。
 2. 仅移动 third_party/cf-engine 的 gitlink，不修改该目录的源码；生成上游提交范围和涉及 CLI、Cargo.lock、build.rs、profile 等文件的摘要。

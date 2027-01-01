@@ -38,7 +38,7 @@ COPY --from=engine-builder /engine/target/release/cf-solve /app/bin/cf-solve
 COPY --from=engine-builder /engine/engine.json /app/engine.json
 COPY LICENSE /app/licenses/wrapper-LICENSE
 COPY third_party/cf-engine/LICENSE /app/licenses/engine-LICENSE
-ENV PORT=3000 ENGINE_BIN=/app/bin/cf-solve ENGINE_METADATA=/app/engine.json
+ENV PORT=3000 ENGINE_BIN=/app/bin/cf-solve ENGINE_METADATA=/app/engine.json TOKIO_WORKER_THREADS=2
 ARG WRAPPER_REVISION
 ARG ENGINE_REVISION
 LABEL org.opencontainers.image.source="https://github.com/inkpixe1/cloudflare-challenge-solver" \

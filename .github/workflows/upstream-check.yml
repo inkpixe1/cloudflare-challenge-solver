@@ -47,6 +47,13 @@ jobs:
           fi
           engine_revision="$(git -C third_party/cf-engine rev-parse HEAD)"
           candidate_branch="chore/upstream-${engine_revision:0:12}"
+          pr="$(gh pr list --head "$candidate_branch" --json number --jq '.[0].number // empty')"
+          if [ -n "$pr" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            echo "revision=$(gh api "repos/$GH_REPO/pulls/$pr" --jq .head.sha)" >> "$GITHUB_OUTPUT"
+            echo "pr=$pr" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git switch -c "$candidate_branch"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "chore(upstream): update engine to ${engine_revision:0:12}"
@@ -64,6 +71,9 @@ jobs:
   validate:
     needs: prepare
     if: needs.prepare.outputs.changed == 'true'
+    permissions:
+      contents: read
+      packages: write # Maximum permission of the called workflow; its publish job remains disabled.
     uses: ./.github/workflows/image.yml
     with:
       ref: ${{ needs.prepare.outputs.revision }}

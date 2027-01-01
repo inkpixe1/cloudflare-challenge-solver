@@ -163,9 +163,12 @@ impl TaskService {
             _ = cancellation.cancelled() => Err(ProviderError::new(ErrorKind::Cancelled)),
             result = timeout_at(admission_deadline, admission) => result.unwrap_or_else(|_| Err(ProviderError::new(ErrorKind::NoSlot))),
         };
-        let Ok((_provider_permit, _global_permit)) = permits else {
-            self.finish(id, Err(permits.err().expect("admission error")));
-            return;
+        let (_provider_permit, _global_permit) = match permits {
+            Ok(permits) => permits,
+            Err(error) => {
+                self.finish(id, Err(error));
+                return;
+            }
         };
         drop(pending);
         let deadline = Instant::now() + job.execution_budget;
@@ -199,10 +202,10 @@ impl TaskService {
         if let Some(task) = tasks.get_mut(id)
             && matches!(task.state, TaskView::Processing)
         {
-                if let Err(error) = &outcome {
-                    tracing::info!(task_id = id, error_kind = ?error.kind, "task failed");
-                }
-                task.state = TaskView::Complete(outcome.map(Arc::new));
+            if let Err(error) = &outcome {
+                tracing::info!(task_id = id, error_kind = ?error.kind, "task failed");
+            }
+            task.state = TaskView::Complete(outcome.map(Arc::new));
         }
     }
 

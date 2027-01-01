@@ -209,6 +209,19 @@ pub fn valid_url(value: &str) -> Result<Url, String> {
 
 pub fn normalize_proxy(value: &str) -> Result<String, String> {
     let value = value.trim();
+    let (scheme, rest) = value.split_once("://").unwrap_or(("http", value));
+    // Preserve the reference service's host:port:user:pass shorthand, then let Url
+    // perform all actual host/port and credential encoding work.
+    if !rest.contains('@') && !rest.starts_with('[') {
+        let parts: Vec<_> = rest.splitn(4, ':').collect();
+        if let [host, port, username, password] = parts.as_slice() {
+            let mut proxy = Url::parse(&format!("{scheme}://{host}:{port}/"))
+                .map_err(|_| "bad proxy: invalid host or port")?;
+            proxy.set_username(username).map_err(|_| "bad proxy credentials")?;
+            proxy.set_password(Some(password)).map_err(|_| "bad proxy credentials")?;
+            return normalize_proxy(proxy.as_str());
+        }
+    }
     let value = if value.contains("://") {
         value.to_string()
     } else {

@@ -91,12 +91,20 @@ impl SolverProvider for LegacyProvider {
                 .is_some_and(|value| value["status"] == "ok"),
             _ => false,
         };
-        if !health { return false; }
+        if !health {
+            return false;
+        }
         // Invalid submissions create no tasks, but prove both route support and backend credentials.
         for path in ["recaptcha_v3", "recaptcha_enterprise_v3"] {
-            let Ok(response) = self.request(self.endpoint(path)).send().await else { return false; };
-            let Ok(value) = read_json(response).await else { return false; };
-            if value["errorId"].as_u64() != Some(1) || value["errorCode"] != "ERROR_WRONG_PAGEURL" { return false; }
+            let Ok(response) = self.request(self.endpoint(path)).send().await else {
+                return false;
+            };
+            let Ok(value) = read_json(response).await else {
+                return false;
+            };
+            if value["errorId"].as_u64() != Some(1) || value["errorCode"] != "ERROR_WRONG_PAGEURL" {
+                return false;
+            }
         }
         true
     }
@@ -109,8 +117,12 @@ impl SolverProvider for LegacyProvider {
         if !self.available() {
             return Err(ProviderError::new(ErrorKind::Unsolvable));
         }
-        if context.cancellation.is_cancelled() { return Err(ProviderError::new(ErrorKind::Cancelled)); }
-        if Instant::now() >= context.deadline { return Err(ProviderError::new(ErrorKind::ExecutionTimeout)); }
+        if context.cancellation.is_cancelled() {
+            return Err(ProviderError::new(ErrorKind::Cancelled));
+        }
+        if Instant::now() >= context.deadline {
+            return Err(ProviderError::new(ErrorKind::ExecutionTimeout));
+        }
         let path = match job.kind {
             SolveKind::Turnstile => "turnstile",
             SolveKind::CfClearance => "cf_clearance",
@@ -184,18 +196,18 @@ impl SolverProvider for LegacyProvider {
             if let Ok(response) = response
                 && let Ok(value) = read_json(response).await
             {
-                    if value["errorId"].as_u64() == Some(1) {
-                        return Err(backend_error(&value));
+                if value["errorId"].as_u64() == Some(1) {
+                    return Err(backend_error(&value));
+                }
+                if value["errorId"].as_u64() == Some(0) && value["status"] == "ready" {
+                    if expired
+                        || context.cancellation.is_cancelled()
+                        || Instant::now() >= context.deadline
+                    {
+                        return Err(ProviderError::new(ErrorKind::ExecutionTimeout));
                     }
-                    if value["errorId"].as_u64() == Some(0) && value["status"] == "ready" {
-                        if expired
-                            || context.cancellation.is_cancelled()
-                            || Instant::now() >= context.deadline
-                        {
-                            return Err(ProviderError::new(ErrorKind::ExecutionTimeout));
-                        }
-                        return parse_result(&value, job.kind);
-                    }
+                    return parse_result(&value, job.kind);
+                }
             }
             // Keep the scheduler lease while draining a remote task after its public timeout.
             sleep(self.config.poll_interval).await;
@@ -244,10 +256,10 @@ pub fn parse_result(value: &Value, kind: SolveKind) -> Result<SolveResult, Provi
     if !cookies.iter().any(|cookie| cookie.name == "cf_clearance")
         && let Some(cookie) = solution.get("cf_clearance")
     {
-            cookies.push(
-                serde_json::from_value(cookie.clone())
-                    .map_err(|_| ProviderError::new(ErrorKind::InvalidOutput))?,
-            );
+        cookies.push(
+            serde_json::from_value(cookie.clone())
+                .map_err(|_| ProviderError::new(ErrorKind::InvalidOutput))?,
+        );
     }
     let text = |name: &str| -> Result<Option<String>, ProviderError> {
         match solution.get(name) {

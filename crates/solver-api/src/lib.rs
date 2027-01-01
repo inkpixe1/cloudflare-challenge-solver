@@ -201,7 +201,8 @@ fn presented_key(headers: &HeaderMap, query: &HashMap<String, String>) -> Option
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         && let Some((scheme, key)) = value.trim().split_once(char::is_whitespace)
-        && scheme.eq_ignore_ascii_case("bearer") && !key.trim().is_empty()
+        && scheme.eq_ignore_ascii_case("bearer")
+        && !key.trim().is_empty()
     {
         return Some(key.trim().into());
     }

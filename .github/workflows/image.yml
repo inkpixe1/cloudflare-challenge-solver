@@ -132,7 +132,7 @@ jobs:
           docker buildx imagetools create -t "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION" \
             "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION-amd64" "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION-arm64"
           if [ "$SOURCE_REF_TYPE" = tag ]; then
-            docker buildx imagetools create -t "$IMAGE_REPOSITORY:$SOURCE_REF" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION"
-            docker buildx imagetools create -t "${IMAGE_REPOSITORY}-warp:$SOURCE_REF" "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION"
+            docker buildx imagetools create -t "$IMAGE_REPOSITORY:$SOURCE_REF" -t "$IMAGE_REPOSITORY:${SOURCE_REF#v}" "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION"
+            docker buildx imagetools create -t "${IMAGE_REPOSITORY}-warp:$SOURCE_REF" -t "${IMAGE_REPOSITORY}-warp:${SOURCE_REF#v}" "${IMAGE_REPOSITORY}-warp:sha-$SOURCE_REVISION"
           fi
           docker buildx imagetools inspect "$IMAGE_REPOSITORY:sha-$SOURCE_REVISION" >> "$GITHUB_STEP_SUMMARY"
