@@ -1,5 +1,11 @@
 # 版本记录
 
+## 未发布
+
+- 移除内置 WARP 镜像、Compose 服务及账号注册代码；后续构建、发布和离线镜像归档仅包含主服务。
+- 保留 WARP=0/1 开关，默认关闭。启用时必须由用户提供 WARP_PROXY_URL；缺失、空白或非法地址拒绝启动，关闭时忽略该地址。
+- 保留外部 WARP 代理的就绪检查、请求代理优先级和不可用时拒绝执行的行为。以下已发布版本保留当时的产物记录。
+
 ## v1.2.0 — 2027-01-01
 
 本项目首次发布兼容 HTTP API 与 Docker 交付。包装层版本为 1.2.0；上游引擎独立固定为 [proofofbots/cloudflare-challenge-solver v1.2.0](https://github.com/proofofbots/cloudflare-challenge-solver/tree/81bc7e2c14916f9238e9c8e2ff2d21a9e1d90b40)。

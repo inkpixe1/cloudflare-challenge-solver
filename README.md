@@ -65,16 +65,18 @@ docker compose -f compose.yaml -f compose.compat.yaml up -d
 
 ### 可选 WARP 出口
 
-image 工作流同时生成固定 usque 版本的 WARP sidecar。设置 WARP_IMAGE 后：
+WARP 代理由用户自行部署和维护。在 .env 中选择 WARP=0（默认关闭）或 WARP=1；启用时必须同时填写 WARP_PROXY_URL，例如：
 
-~~~sh
-docker compose -f compose.yaml -f compose.warp.yaml up -d
-# 与 reCAPTCHA 套件叠加时，再加入 -f compose.compat.yaml
+~~~dotenv
+WARP=1
+WARP_PROXY_URL=http://warp-proxy.example:8080
 ~~~
 
-sidecar 首次启动注册账号并将状态保存在 warp-state 卷；不对宿主机开放代理端口。WARP 显式启用而出口不可用时，API 不就绪，并拒绝没有自带 proxy 的任务，不退回直连。WARP 外部隧道的实际可用性取决于部署网络，普通 CI 不注册账号或宣称已验证该出口。
+地址必须从 solver 容器内可达；容器中的 127.0.0.1 指容器自身。配置完成后使用普通 compose.yaml 启动，reCAPTCHA 仍可叠加 compose.compat.yaml。
 
-也可不使用 sidecar，直接设置 DEFAULT_PROXY，或者设置 WARP=1 与外部 WARP_PROXY_URL。出口选择顺序是请求 proxy → WARP → DEFAULT_PROXY → 直连。
+WARP=1 时，地址缺失、为空或非法会拒绝启动；代理不可用或 Cloudflare trace 未报告有效 IP 与 warp=on/plus 时，/ready 返回 503，并拒绝没有自带 proxy 的任务。WARP=0 时忽略 WARP_PROXY_URL。出口选择顺序是请求 proxy → 已启用的 WARP_PROXY_URL → DEFAULT_PROXY → 直连；启用的 WARP 出口不可用时不会退回默认代理或直连。
+
+本项目仅接入用户提供的代理，不构建 WARP 镜像，不创建代理容器、注册账号或管理隧道状态。实际 WARP 出口需要在部署网络中验证。
 
 ## 调用示例
 
@@ -107,7 +109,8 @@ cf_clearance 任务使用 /cf_clearance，仅 url 必填；客户端重放返回
 | CF_HEAP_MB / CF_NET_THREADS | 512 / 2 | 上游进程配置；heap 上限不等于进程总内存 |
 | ENGINE_STDOUT_LIMIT_BYTES | 33554432 | 上游 JSON 输出总上限；归一化结果另限 64 KiB |
 | DEFAULT_PROXY | 空 | 未指定请求代理且未启用 WARP 时使用 |
-| WARP / WARP_PROXY_URL | 0 / 空 | 启用 WARP 时必须提供可达代理地址 |
+| WARP | 0 | 0 关闭、1 启用用户提供的 WARP 代理 |
+| WARP_PROXY_URL | 空 | WARP=1 时必填，由用户自行提供；WARP=0 时忽略 |
 | LEGACY_API_URL / LEGACY_API_KEY | 空 | 可选参考后端及独立凭据 |
 | LEGACY_WORKERS | 同全局并发 | 后端运行名额上限 |
 | CLOUDFLARE_PROVIDER | proofofbots-cli | 可显式改为 legacy-http |

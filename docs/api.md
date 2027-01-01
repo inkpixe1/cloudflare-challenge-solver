@@ -43,6 +43,8 @@ core 没有 reCAPTCHA provider 时仍按异步流程返回 taskId，最终错误
 
 代理接受 http、https、socks4、socks4a、socks5、socks5h，可带 URL 编码凭据；不写协议时按 http，socks 别名按 socks5。保留 host:port:user:pass 旧式简写，推荐统一为 http://user:pass@host:port。HTTPS 代理严格校验证书，不继承旧的 PROXY_TLS_INSECURE 开关。协议支持列表表示解析与转交能力，部署代理的实际兼容性需在自己的网络验证。
 
+WARP 是服务端配置：默认 WARP=0；WARP=1 时必须由用户自行提供 WARP_PROXY_URL，本服务只接入该代理。未指定请求 proxy 时，出口依次使用已启用的 WARP_PROXY_URL、DEFAULT_PROXY、直连；启用的 WARP 出口不可用时返回 ERROR_PROXY_UNREACHABLE，不回退。WARP=0 时忽略 WARP_PROXY_URL。
+
 ## 查询结果
 
 GET /result?id=...，或 POST /result，body 为 id 字段。建议每秒轮询。处理中：

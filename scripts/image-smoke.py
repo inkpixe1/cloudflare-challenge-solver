@@ -91,13 +91,22 @@ def main():
             return json.load(response)
 
     try:
+        for warp_proxy in (None, "", "   "):
+            command = ["docker", "run", "--rm", "--name", name, "--network", "none",
+                       "--env", "WARP=1"]
+            if warp_proxy is not None:
+                command.extend(["--env", f"WARP_PROXY_URL={warp_proxy}"])
+            rejected = subprocess.run(command + [args.image], text=True, capture_output=True, timeout=15)
+            assert rejected.returncode != 0, "WARP=1 must require a user-provided proxy URL"
+            assert "WARP=1 requires WARP_PROXY_URL" in rejected.stdout + rejected.stderr
         linkage = run("docker", "run", "--rm", "--entrypoint", "/usr/bin/ldd", args.image,
                       "/app/bin/solver-api", "/app/bin/cf-solve", capture_output=True)
         assert "not found" not in linkage.stdout + linkage.stderr, "runtime library missing"
         run("docker", "run", "--detach", "--name", name, "--network", "host", "--read-only",
             "--tmpfs", "/tmp:size=128m,mode=1777", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges:true", "--env", f"PORT={port}",
-            "--env", "API_KEY=fixture-api-key", "--env", "SOLVER_WORKERS=1", args.image)
+            "--env", "API_KEY=fixture-api-key", "--env", "SOLVER_WORKERS=1",
+            "--env", "WARP=0", "--env", "WARP_PROXY_URL=invalid://ignored", args.image)
         for _ in range(100):
             try:
                 if request("/ready", auth=False)["status"] == "ok":
@@ -133,7 +142,7 @@ def main():
         assert not caps["tasks"]["recaptcha_v3"]["supported"]
         run("docker", "exec", name, "/app/bin/solver-api", "healthcheck")
         run("docker", "stop", "--time", "45", name)
-        print("image smoke OK: engine checksum, linkage, non-root read-only runtime, task API and cookie export")
+        print("image smoke OK: WARP configuration, engine checksum, linkage, non-root read-only runtime, task API and cookie export")
     except BaseException:
         subprocess.run(["docker", "logs", "--tail", "100", name], check=False)
         raise

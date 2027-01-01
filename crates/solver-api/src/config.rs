@@ -60,9 +60,8 @@ impl Config {
         }
         let warp = boolean("WARP", false)?;
         let warp_proxy = if warp {
-            Some(normalize_proxy(
-                &env::var("WARP_PROXY_URL").map_err(|_| "WARP=1 requires WARP_PROXY_URL")?,
-            )?)
+            let proxy = optional("WARP_PROXY_URL").ok_or("WARP=1 requires WARP_PROXY_URL")?;
+            Some(normalize_proxy(&proxy)?)
         } else {
             None
         };

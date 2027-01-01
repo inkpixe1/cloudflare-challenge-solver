@@ -8,9 +8,9 @@
 
 ## 工作流
 
-verify 原生验证 amd64、arm64 上的 API、任务、进程及旧后端契约。image 独立构建两个 Cargo 项目，执行容器验证，并生成各架构的 solver-image artifact。归档包含 solver-ci:<arch> 与 warp-ci:<arch> 两个镜像。
+verify 原生验证 amd64、arm64 上的 API、任务、进程及旧后端契约。image 独立构建两个 Cargo 项目，执行容器验证，并生成各架构的 solver-image artifact。归档仅包含主服务 solver-ci:<arch> 镜像。
 
-普通分支构建不推送 GHCR。通过 GitHub Actions 页面手动运行 image 并选择 publish，或由正式 v* 标签触发发布，才生成 GHCR 多架构镜像。工作流通过后可查看摘要中的 digest，再更新部署机 .env 中的 SOLVER_IMAGE。WARP 镜像仓库在同一路径末尾加 -warp。
+普通分支构建不推送 GHCR。通过 GitHub Actions 页面手动运行 image 并选择 publish，或由正式 v* 标签触发发布，才生成主服务的 GHCR 多架构镜像。工作流通过后可查看摘要中的 digest，再更新部署机 .env 中的 SOLVER_IMAGE。
 
 upstream-check 需要仓库允许工作流创建 PR。可以配置 UPSTREAM_UPDATE_TOKEN；未配置时使用 GITHUB_TOKEN。机器人提 PR 后的验证由同一工作流显式调用，不依赖 push/PR 事件是否会被 GitHub 再触发。任何更新都不会自动合并或修改运行容器。
 
@@ -35,13 +35,17 @@ SOLVER_WORKERS 是执行任务总上限；MAX_QUEUE 包含正在做或等待代�
 | 默认并发 | 从浏览器模板的 8 改为 2；显式 SOLVER_WORKERS 优先 |
 | 旧浏览器容量变量 | 显式设置时按参考解析与 clamp 规则转换成并发；不创建对应浏览器 |
 | 超时 | timeOut 仍是毫秒，请求 timeout 仍是秒；新增父进程硬截止 |
-| WARP | core 缺省关闭，需显式启用并配置可用出口 |
+| WARP | 保留 0/1 开关，默认 0；设为 1 时必须由用户提供 WARP_PROXY_URL |
 | 浏览器配置 | core 不使用 HEADLESS、CHROME_BIN、Xvfb 等配置 |
 | 代理 | 保留 host:port:user:pass 简写，推荐规范 URL；HTTPS 证书保持严格校验 |
 | cookies | 当前上游只导出原始 host 的集合，无真实 domain/path |
 | reCAPTCHA | 要使用 legacy-http 后端，不能仅凭同名端点存在判断可用 |
 | 持久性 | 与参考服务相同，重启任务丢失 |
 | 多副本 | 未实现共享队列/存储；需明确任务路由，不能直接任意分发轮询请求 |
+
+WARP 代理由用户自行部署；本项目不提供对应镜像、Compose 服务、账号注册或持久卷。直接在 .env 设置 WARP=1 与从 solver 容器可达的 WARP_PROXY_URL，然后使用普通 compose.yaml 启动即可。启用时缺少、空白或非法地址会拒绝启动；设为 WARP=0 时忽略该地址，继续按请求 proxy、DEFAULT_PROXY、直连的顺序选择出口。
+
+启用 WARP 后会通过该代理检查 Cloudflare trace 的有效 IP 和 warp=on/plus。代理不可用时 /ready 返回 503，未自带 proxy 的任务失败，不回退到 DEFAULT_PROXY 或直连。请求显式提供的代理仍具有最高优先级。
 
 ## 更新和回滚
 
