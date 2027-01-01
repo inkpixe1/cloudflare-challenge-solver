@@ -1108,7 +1108,7 @@
             }
           },
           "503": {
-            "description": "A required provider or configured WARP exit is not ready",
+            "description": "A required provider or user-configured external WARP proxy is not ready",
             "content": {
               "application/json": {
                 "schema": {
@@ -1134,7 +1134,7 @@
             }
           },
           "503": {
-            "description": "A required provider or configured WARP exit is not ready",
+            "description": "A required provider or user-configured external WARP proxy is not ready",
             "content": {
               "application/json": {
                 "schema": {

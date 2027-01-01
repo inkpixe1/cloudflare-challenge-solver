@@ -69,7 +69,7 @@ flowchart TD
     CF --> Child[每任务独立 cf-solve 进程]
     Child --> Upstream[只读固定版本的上游引擎]
     Legacy --> Old[参考服务独立容器]
-    Child -.-> Egress[默认代理或可选 WARP 出口]
+    Child -.-> Egress[默认代理或用户提供的 WARP 代理]
 ~~~
 
 | 模块 | 拥有的职责 | 允许依赖 |
@@ -110,7 +110,6 @@ flowchart TD
 │   └── Dockerfile            # 包装层、上游各自独立构建阶段
 ├── compose.yaml              # core 预构建镜像
 ├── compose.compat.yaml       # 增加参考服务；只经内部网络访问
-├── compose.warp.yaml         # 可选的出口服务
 ├── .env.example
 ├── .github/workflows/
 │   ├── verify.yml
@@ -363,7 +362,7 @@ API 进程正常但引擎缺失、校验失败或所需 provider 未就绪时，
 
 若某一兼容类型不能被上游正常消费，在独立的代理桥/出口模块中转换为上游支持的代理协议，优先使用成熟库，不修改上游。兼容发布必须补齐相关类型或明确降级范围；尤其不能把 HTTPS 代理静默当 HTTP 代理，也不能默认关闭证书校验。
 
-WARP 建议用独立、固定镜像摘要的出口 sidecar。注册数据放持久卷；API 通过内部网络获取可用代理地址，旧服务也能到达该地址。它是部署组件，不进入 API/求解引擎源码。core 默认可关闭；启用参考模板同等出口行为时显式设置 WARP=1 并加载对应 Compose 叠加文件。
+WARP 代理由用户在项目之外自行部署和维护，本项目只保留 WARP=0/1 开关与 WARP_PROXY_URL 接入。WARP=1 时必须显式提供从求解容器可达的代理地址；缺失、空白或非法地址拒绝启动。WARP=0 时忽略该地址。Compose 使用普通 core 配置，不创建出口服务、注册账号或管理代理状态；镜像工作流仅构建和发布主服务。
 
 ### 8.2 reCAPTCHA 能力补齐
 
@@ -437,7 +436,8 @@ services:
 | API_KEY、PORT、DYNO | 保留 |
 | timeOut、QUEUE_TIMEOUT_MS | 保留原单位 |
 | DEFAULT_PROXY、请求 proxy | 保留优先级并集中解析 |
-| WARP | 可选部署组件；启用时不允许失败后转直连 |
+| WARP | 0 关闭、1 启用外部 WARP 代理；启用时不允许失败后转直连 |
+| WARP_PROXY_URL | 用户自行提供；WARP=1 时必填，WARP=0 时忽略 |
 | SOLVER_WORKERS | 新的全局并发配置，优先于旧容量别名 |
 | MAX_BROWSERS / BROWSERS、TABS | 只有显式配置旧变量时，按参考解析及 clamp 规则计算乘积，作为并发别名；不再代表真实浏览器数量 |
 | HEADLESS、CHROME_BIN 等浏览器变量 | 对 core 无效，给出一次明确提示；仅在旧服务容器继续生效 |
@@ -518,7 +518,7 @@ API 兼容测试使用同一组 fixture/mock 让两套接口产生确定结果�
 | 1. 固定边界 | 规范 submodule、双锁文件、solver-contract、兼容 API 文档与确定性样本 | 上游零修改；不需要求解引擎即可验证接口边界 |
 | 2. 完成 core | API、内存任务表、有界调度、CLI provider、鉴权/TTL/超时/回收 | Cloudflare 两个端点的接口及引擎验证通过 |
 | 3. 完成交付 | 多阶段 Dockerfile、仅拉镜像的 Compose、两架构远程 CI、版本元数据 | 可通过同一镜像直接部署并可定位双 revision |
-| 4. 完整兼容 | LegacyHttpProvider、compat/warp 部署叠加、出口协议验证 | 完整 API 范围及明确支持的代理能力验收通过 |
+| 4. 完整兼容 | LegacyHttpProvider、compat 部署叠加、外部 WARP 代理接入、出口协议验证 | 完整 API 范围及明确支持的代理能力验收通过 |
 | 5. 简化维护 | 定时上游候选 PR、升级摘要、兼容回归、回滚文档 | 完成一次真实的升级与回滚演练 |
 
 单独发布 core 可以先交付，但只有阶段 4 验收通过的 compat 套件可以标为“完整兼容参考服务”。Redis、分布式调度、常驻引擎 worker、多次自动回退均不进入首版必需范围。
